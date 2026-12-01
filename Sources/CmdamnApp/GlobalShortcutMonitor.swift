@@ -1,0 +1,196 @@
+import AppKit
+
+final class GlobalShortcutMonitor: @unchecked Sendable {
+    var onAction: (@MainActor (ShortcutAction) -> Void)?
+
+    private var eventTap: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
+    private let preferences: ShortcutPreferences
+    private let actionDelivery: ((ShortcutAction) -> Void)?
+    private var commandCycleBinding: ShortcutBinding?
+    private var observedCommandCycle = false
+    private var observedUncategorizedCycle = false
+    private var uncategorizedCycleBinding: ShortcutBinding?
+    private var rightCommandDown = false
+    private var leftCommandDown = false
+    var isPresenting = false
+    var capturesTyping = false
+    private var attemptedCreation = false
+
+    init(preferences: ShortcutPreferences = .shared, actionDelivery: ((ShortcutAction) -> Void)? = nil) {
+        self.preferences = preferences
+        self.actionDelivery = actionDelivery
+    }
+
+    func start(retry: Bool = false) -> Bool {
+        if let eventTap {
+            if !CGEvent.tapIsEnabled(tap: eventTap) { CGEvent.tapEnable(tap: eventTap, enable: true) }
+            return CGEvent.tapIsEnabled(tap: eventTap)
+        }
+        guard retry || !attemptedCreation else { return false }
+        attemptedCreation = true
+        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
+            | CGEventMask(1 << CGEventType.keyUp.rawValue)
+            | CGEventMask(1 << CGEventType.flagsChanged.rawValue)
+
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: globalShortcutCallback,
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ) else { return false }
+
+        eventTap = tap
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        runLoopSource = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        return true
+    }
+
+    func stop() {
+        if let runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+        }
+        if let eventTap { CFMachPortInvalidate(eventTap) }
+        runLoopSource = nil
+        eventTap = nil
+        attemptedCreation = false
+        rightCommandDown = false
+        leftCommandDown = false
+    }
+
+    func process(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
+            return Unmanaged.passUnretained(event)
+        }
+
+        if preferences.isRecording { return Unmanaged.passUnretained(event) }
+        let flags = event.flags
+        let commandDown = flags.contains(.maskCommand)
+        let optionDown = flags.contains(.maskAlternate)
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+
+        if type == .flagsChanged {
+            if code == 54 { rightCommandDown = commandDown ? !rightCommandDown : false }
+            if code == 55 { leftCommandDown = commandDown ? !leftCommandDown : false }
+            if !commandDown {
+                rightCommandDown = false
+                leftCommandDown = false
+            }
+            if observedUncategorizedCycle, let binding = uncategorizedCycleBinding, !binding.held(in: flags, rightDown: rightCommandDown) {
+                observedUncategorizedCycle = false
+                uncategorizedCycleBinding = nil
+                deliver(.uncategorizedModifierReleased)
+            }
+            let commandReleased = observedCommandCycle && !(commandCycleBinding?.held(in: flags, rightDown: rightCommandDown) ?? commandDown)
+            if commandReleased { observedCommandCycle = false; commandCycleBinding = nil }
+            if commandReleased { deliver(.commandReleased) }
+            return Unmanaged.passUnretained(event)
+        }
+
+        // Command-comma belongs to Cmdamn only inside a held window cycle.
+        // Handle it before printable search input, and end the cycle so releasing
+        // Command cannot commit a window while Settings is opening.
+        if type == .keyDown, code == 43, isPresenting, observedCommandCycle,
+           flags.intersection(ShortcutBinding.modifierMask) == .maskCommand {
+            observedCommandCycle = false
+            commandCycleBinding = nil
+            deliver(.manageWorkspaces)
+            return nil
+        }
+
+        if type == .keyDown, let number = workspaceNumber(forKeyCode: code) {
+            if commandDown, !optionDown, observedCommandCycle, isPresenting,
+               !flags.contains(.maskShift),
+               !flags.contains(.maskControl) {
+                deliver(.selectWorkspaceNumber(number, continueWindowCycle: true))
+                return nil
+            }
+        }
+
+        if type == .keyDown {
+            for command in ShortcutCommand.allCases {
+                let binding = preferences.binding(command)
+                guard binding.matches(code: code, flags: flags,
+                    rightDown: rightCommandDown, leftDown: leftCommandDown,
+                    numbers: command.isNumberFamily, allowReverse: command.isCycle) else { continue }
+                route(command: command, binding: binding, code: code, flags: flags)
+                return nil
+            }
+        }
+
+        if type == .keyDown, event.getIntegerValueField(.keyboardEventKeycode) == 53, isPresenting {
+            deliver(.cancel)
+            return nil
+        }
+
+        if type == .keyDown, code == 50, commandDown, !optionDown, !flags.contains(.maskControl) {
+            observedCommandCycle = true
+            commandCycleBinding = ShortcutCommand.cycleWindows.defaultBinding
+            deliver(.cycleApp(flags.contains(.maskShift)))
+            return nil
+        }
+        if type == .keyDown, isPresenting {
+            if code == 48 { deliver(.move(flags.contains(.maskShift) ? -1 : 1)); return nil }
+            if code == 125 || code == 126 { deliver(.move(code == 125 ? 1 : -1)); return nil }
+            if code == 36 || code == 76 { deliver(.commit); return nil }
+            if code == 49 && flags.contains(.maskControl) { deliver(.toggleScope); return nil }
+            if capturesTyping {
+                if code == 51 { deliver(.deleteCharacter); return nil }
+                if let text = NSEvent(cgEvent: event)?.charactersIgnoringModifiers,
+                   !text.isEmpty, text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && $0.value < 0xF700 }) {
+                    deliver(.typeText(text))
+                    return nil
+                }
+            }
+        }
+
+        return Unmanaged.passUnretained(event)
+    }
+
+    private func route(command: ShortcutCommand, binding: ShortcutBinding, code: Int64, flags: CGEventFlags) {
+        let backward = flags.contains(.maskShift)
+        switch command.definition.behavior {
+        case .windowCycle:
+            observedCommandCycle = true
+            commandCycleBinding = binding
+            deliver(backward ? .cycleBackward : .cycleForward)
+        case .workspaceCycle:
+            deliver(.cycleWorkspaces(backward))
+        case .uncategorizedCycle:
+            observedUncategorizedCycle = true
+            uncategorizedCycleBinding = binding
+            deliver(.cycleUncategorized(backward))
+        case .selectWorkspaceNumber:
+            if let number = workspaceNumber(forKeyCode: code) {
+                deliver(.selectWorkspaceNumber(number, continueWindowCycle: false))
+            }
+        case .moveWindowToWorkspaceNumber:
+            if let number = workspaceNumber(forKeyCode: code) { deliver(.moveFocusedWindowToWorkspaceNumber(number)) }
+        case .action(let action):
+            deliver(action)
+        }
+    }
+
+    private func deliver(_ action: ShortcutAction) {
+        if let actionDelivery { actionDelivery(action); return }
+        DispatchQueue.main.async { [weak self] in
+            self?.onAction?(action)
+        }
+    }
+}
+
+private func globalShortcutCallback(
+    proxy: CGEventTapProxy,
+    type: CGEventType,
+    event: CGEvent,
+    userInfo: UnsafeMutableRawPointer?
+) -> Unmanaged<CGEvent>? {
+    guard let userInfo else { return Unmanaged.passUnretained(event) }
+    return Unmanaged<GlobalShortcutMonitor>.fromOpaque(userInfo).takeUnretainedValue()
+        .process(type: type, event: event)
+}

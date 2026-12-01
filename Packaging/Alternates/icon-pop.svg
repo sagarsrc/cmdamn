@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1C1C1E" />
+      <stop offset="100%" stop-color="#0E0E10" />
+    </linearGradient>
+
+    <clipPath id="clip-win-2">
+      <rect x="430" y="410" width="356" height="352" rx="36" />
+    </clipPath>
+    <clipPath id="clip-win-1">
+      <rect x="350" y="330" width="356" height="356" rx="36" />
+    </clipPath>
+    <clipPath id="clip-win-active">
+      <rect x="220" y="246" width="388" height="378" rx="36" />
+    </clipPath>
+  </defs>
+
+  <path id="squircle-base" d="M 340 80
+       L 684 80
+       C 876 80, 944 148, 944 340
+       L 944 684
+       C 944 876, 876 944, 684 944
+       L 340 944
+       C 148 944, 80 876, 80 684
+       L 80 340
+       C 80 148, 148 80, 340 80 Z" fill="url(#bg-grad)" stroke="#000000" stroke-width="18" />
+
+  <g transform="translate(512 512) skewX(-8) translate(-512 -512)">
+
+    <g id="window-2">
+      <rect x="430" y="410" width="356" height="352" rx="36" fill="#45C29F" stroke="#141414" stroke-width="18" />
+      <g clip-path="url(#clip-win-2)">
+        <line x1="420" y1="482" x2="796" y2="482" stroke="#141414" stroke-width="15" />
+      </g>
+      <text x="724" y="730" text-anchor="middle" fill="#141414" font-family="-apple-system, BlinkMacSystemFont, &#39;SF Pro Rounded&#39;, &#39;Helvetica Neue&#39;, sans-serif" font-size="70" font-weight="800">2</text>
+    </g>
+
+    <g id="window-1">
+      <rect x="350" y="330" width="356" height="356" rx="36" fill="#FFC21F" stroke="#141414" stroke-width="22" />
+      <g clip-path="url(#clip-win-1)">
+        <line x1="340" y1="402" x2="716" y2="402" stroke="#141414" stroke-width="15" />
+      </g>
+      <text x="646" y="656" text-anchor="middle" fill="#141414" font-family="-apple-system, BlinkMacSystemFont, &#39;SF Pro Rounded&#39;, &#39;Helvetica Neue&#39;, sans-serif" font-size="70" font-weight="800">1</text>
+    </g>
+
+    <g id="window-active">
+      <rect x="220" y="246" width="388" height="378" rx="36" fill="#FF5A1F" stroke="#141414" stroke-width="24" />
+      <g clip-path="url(#clip-win-active)">
+        <line x1="210" y1="318" x2="618" y2="318" stroke="#141414" stroke-width="15" />
+      </g>
+
+      <circle cx="268" cy="282" r="13.5" fill="#141414" />
+      <circle cx="308" cy="282" r="13.5" fill="#141414" />
+      <circle cx="348" cy="282" r="13.5" fill="#141414" />
+
+      <!-- cmd glyph: inherits the parent skewX(-8), so it leans at the same angle as the window edges -->
+      <g transform="translate(414 470)">
+        <path d="M 30 -62
+             A 32 32 0 1 1 62 -30
+             L -62 -30
+             A 32 32 0 1 1 -30 -62
+             L -30 62
+             A 32 32 0 1 1 -62 30
+             L 62 30
+             A 32 32 0 1 1 30 62
+             Z" fill="none" stroke="#141414" stroke-width="25" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
+    </g>
+  </g>
+
+  <g id="accent-rays" stroke-linejoin="round" stroke-width="8">
+    <polygon points="684,284 696,220 722,228 700,288" fill="#FFF3DC" stroke="#FFF3DC" />
+    <polygon points="726,302 786,218 812,238 740,314" fill="#45C29F" stroke="#45C29F" />
+    <polygon points="756,332 818,310 826,336 760,346" fill="#FFF3DC" stroke="#FFF3DC" />
+  </g>
+</svg>
