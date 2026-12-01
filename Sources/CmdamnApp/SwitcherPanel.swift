@@ -6,6 +6,18 @@ enum SwitcherPreferences {
 }
 
 private final class SwitcherRowView: NSView {
+    var selected = false
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = selected ? NativeTheme.selection.cgColor : NSColor.clear.cgColor
+            layer?.borderColor = NativeTheme.selectionBorder.cgColor
+        }
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
     var onHover: (() -> Void)?
     var onClick: (() -> Void)?
     private var hoverTrackingArea: NSTrackingArea?
@@ -70,21 +82,20 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
     var onCancel: (() -> Void)?
     var onToggleScope: (() -> Void)?
 
-    private let effectView = NSView()
+    private let effectView = NativeSurfaceView(fill: NativeTheme.canvas, stroke: NativeTheme.rule)
     private let searchField = NSSearchField()
     private let stackView = NSStackView()
     private let emptyLabel = NSTextField(labelWithString: "No matching windows")
     private let heading = NSTextField(labelWithString: "ALL WINDOWS")
-    private let footer = NSTextField(labelWithString: "")
+    private let footer = NSStackView()
+    private let position = NSTextField(labelWithString: "")
     private let scopeButton = NSButton(title: "All windows ⇄ Workspace", target: nil, action: nil)
     private var hoverGate = HoverSelectionGate(x: Double(NSEvent.mouseLocation.x), y: Double(NSEvent.mouseLocation.y))
     var hoverSelectionEnabled = true
     var contextTitle = "All windows"
     var workspaceLabels: [UInt32: String] = [:]
-    var contextHint = ""
 
     override func loadView() {
-        effectView.appearance = NSAppearance(named: .darkAqua)
         effectView.wantsLayer = true
         effectView.layer?.backgroundColor = NativeTheme.canvas.cgColor
         NativeTheme.applyWindowSurface(content: effectView)
@@ -108,17 +119,29 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
 
         heading.font = NativeTheme.font(ofSize: 12, weight: .medium)
         heading.textColor = .secondaryLabelColor
-        footer.font = NativeTheme.font(ofSize: 11)
-        footer.textColor = .secondaryLabelColor
+        footer.orientation = .horizontal
+        footer.alignment = .centerY
+        footer.spacing = 14
+        position.font = NativeTheme.font(ofSize: 12)
+        position.textColor = .secondaryLabelColor
         scopeButton.target = self
         scopeButton.action = #selector(toggleScope)
         scopeButton.bezelStyle = .inline
         scopeButton.font = NativeTheme.font(ofSize: 11)
-        let header = NSStackView(views: [heading, scopeButton])
+        let headerSpace = NSView()
+        headerSpace.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let header = NSStackView(views: [heading, headerSpace, scopeButton, position])
         header.orientation = .horizontal
         header.spacing = 18
-        let content = NSStackView(views: [header, searchField, stackView, emptyLabel, footer])
+        let separator = NSBox()
+        separator.boxType = .separator
+        let footerArea = NSStackView(views: [separator, footer])
+        footerArea.orientation = .vertical
+        footerArea.alignment = .leading
+        footerArea.spacing = 10
+        let content = NSStackView(views: [header, searchField, stackView, emptyLabel, footerArea])
         content.orientation = .vertical
+        content.alignment = .leading
         content.spacing = 8
         content.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -131,6 +154,12 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
             content.bottomAnchor.constraint(equalTo: effectView.bottomAnchor),
             searchField.heightAnchor.constraint(equalToConstant: 36),
             stackView.widthAnchor.constraint(equalToConstant: 472),
+            header.widthAnchor.constraint(equalTo: stackView.widthAnchor),
+            searchField.widthAnchor.constraint(equalTo: stackView.widthAnchor),
+            emptyLabel.widthAnchor.constraint(equalTo: stackView.widthAnchor),
+            footerArea.widthAnchor.constraint(equalTo: stackView.widthAnchor),
+            separator.widthAnchor.constraint(equalTo: footerArea.widthAnchor),
+            footer.widthAnchor.constraint(equalTo: footerArea.widthAnchor),
         ])
         view = effectView
     }
@@ -141,12 +170,10 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         hoverGate.reset(x: Double(pointer.x), y: Double(pointer.y))
         let standardTitles = ["ALL WINDOWS": "All windows", "WORKSPACES": "Workspaces", "UNCATEGORIZED": "Uncategorized", "CURRENT APP": "Current app", "WORKSPACE": "Workspace"]
         heading.stringValue = standardTitles[contextTitle] ?? contextTitle
-        footer.stringValue = contextHint
-        if state.visibleWindows.count > Self.maximumVisibleRows {
-            footer.stringValue = "\(state.selectedIndex + 1) of \(state.visibleWindows.count)    \(contextHint)"
-        }
-        footer.lineBreakMode = .byTruncatingTail
-        footer.toolTip = footer.stringValue
+        position.stringValue = state.visibleWindows.count > Self.maximumVisibleRows
+            ? "\(state.selectedIndex + 1) / \(state.visibleWindows.count)" : ""
+        position.isHidden = position.stringValue.isEmpty
+        renderFooter(cycling: state.mode == .cycling)
         scopeButton.title = contextTitle.localizedCaseInsensitiveCompare("All windows") == .orderedSame ? "Search workspace" : "Search all windows"
         searchField.isHidden = state.mode != .searching && state.query.isEmpty
         scopeButton.isHidden = contextTitle.localizedCaseInsensitiveCompare("Workspaces") == .orderedSame
@@ -180,6 +207,50 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         emptyLabel.isHidden = !state.visibleWindows.isEmpty
     }
 
+    private func renderFooter(cycling: Bool) {
+        footer.arrangedSubviews.forEach { footer.removeArrangedSubview($0); $0.removeFromSuperview() }
+        if cycling {
+            let search = NSTextField(labelWithString: "Type to search")
+            search.font = NativeTheme.font(ofSize: 13)
+            search.textColor = .secondaryLabelColor
+            footer.addArrangedSubview(search)
+        } else {
+            footer.addArrangedSubview(footerHint(["↑", "↓"], "Select"))
+        }
+        let space = NSView()
+        space.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        footer.addArrangedSubview(space)
+        footer.addArrangedSubview(cycling ? footerHint(["cmd", ","], "Settings") : footerHint(["Return"], "Open"))
+        footer.addArrangedSubview(footerHint(["esc"], "Close"))
+    }
+
+    private func footerHint(_ keys: [String], _ action: String) -> NSView {
+        let group = NSStackView()
+        group.alignment = .centerY
+        group.spacing = 4
+        for key in keys {
+            let cap = NativeSurfaceView(fill: NativeTheme.surface, stroke: NativeTheme.rule, radius: 4)
+            let label = NSTextField(labelWithString: key)
+            label.font = NativeTheme.font(ofSize: 12, weight: .semibold)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            cap.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(equalTo: cap.leadingAnchor, constant: 5),
+                label.trailingAnchor.constraint(equalTo: cap.trailingAnchor, constant: -5),
+                label.centerYAnchor.constraint(equalTo: cap.centerYAnchor),
+                cap.heightAnchor.constraint(equalToConstant: 23),
+                cap.widthAnchor.constraint(greaterThanOrEqualToConstant: 23),
+            ])
+            group.addArrangedSubview(cap)
+        }
+        let label = NSTextField(labelWithString: action)
+        label.font = NativeTheme.font(ofSize: 13)
+        label.textColor = .secondaryLabelColor
+        group.addArrangedSubview(label)
+        group.setCustomSpacing(7, after: group.arrangedSubviews[keys.count - 1])
+        return group
+    }
+
     func focusSearch() {
         view.window?.makeFirstResponder(searchField)
     }
@@ -208,6 +279,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
 
     private func makeRow(item: WindowItem, isSelected: Bool, index: Int, isExternal: Bool) -> NSView {
         let row = SwitcherRowView()
+        row.selected = isSelected
         row.onHover = { [weak self] in
             self?.selectFromHover(index: index)
         }
@@ -222,7 +294,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
             ? NativeTheme.selection.cgColor
             : NSColor.clear.cgColor
         row.layer?.borderWidth = isSelected ? 1 : 0
-        row.layer?.borderColor = NativeTheme.accent.withAlphaComponent(0.45).cgColor
+        row.layer?.borderColor = NativeTheme.selectionBorder.cgColor
         row.translatesAutoresizingMaskIntoConstraints = false
 
         let icon = NSImageView()
