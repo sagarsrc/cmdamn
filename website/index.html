@@ -36,50 +36,22 @@
     <p class="compat">macOS 14+. Apple Silicon and Intel. Preview release.</p>
     <p class="preview">Not Apple-notarized. First launch may need <a href="#install">Open Anyway</a>.</p>
   </div>
-  <div class="demo" role="region" aria-label="Interactive Cmdamn demo" aria-describedby="demo-task">
-
-    <div class="demo-content">
-      <div class="demo-toolbar"><div class="demo-tabs" role="group" aria-label="Choose demo mode"><button type="button" data-demo-view="switch" aria-pressed="true">Switch windows</button><button type="button" data-demo-view="organize" aria-pressed="false">Workspaces</button></div><div class="demo-toolbar-actions"><button id="undo-demo" type="button" disabled aria-label="Undo last demo move">Undo</button><button id="reset-demo" type="button">Reset</button></div></div>
-      <h2 class="demo-heading">Try it here</h2>
-      <p id="demo-task" class="demo-task">Find Terminal, then open its window.</p>
-      <label class="demo-search"><span class="search-label">Find a window</span><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="demo-search" type="search" placeholder="Search windows or apps…" aria-label="Search demo windows" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">/</kbd></label>
-      <div id="switch-view">
-        <div class="switch-context"><strong id="switch-context">Work</strong><span>Window switcher</span></div>
-        <div id="switch-list" class="switch-list" aria-label="Switchable demo windows"></div>
-        <div class="switch-actions"><button type="button" id="next-demo-window">Next window <kbd>↓</kbd></button><button type="button" id="open-demo-window">Open window <kbd>Return</kbd></button></div>
-        <div class="focus-preview" id="focus-preview"><div class="focus-heading"><span>Focused window</span><strong id="focused-app"></strong></div><div class="focused-document"><img id="focused-icon" src="assets/apps/browser.png" width="42" height="42" alt=""><div><strong id="focused-title"></strong><span id="focused-detail"></span></div><span id="focus-confirmation" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg></span></div></div>
+  <figure class="demo film" aria-label="Autoplaying Cmdamn walkthrough">
+    <div class="film-stage" aria-hidden="true">
+      <div class="film-screen" id="film-screen">
+        <div class="film-heading"><strong>Work</strong><span>3 windows</span></div>
+        <div class="film-query" id="film-query" hidden>terminal</div>
+        <div id="film-windows"><div class="film-row selected"><img src="assets/apps/code.png" width="36" height="36" alt=""><div><strong>Website project</strong><span>VS Code</span></div></div><div class="film-row "><img src="assets/apps/browser.png" width="36" height="36" alt=""><div><strong>AppKit documentation</strong><span>Safari</span></div></div><div class="film-row "><img src="assets/apps/terminal.png" width="36" height="36" alt=""><div><strong>Website: zsh</strong><span>Terminal</span></div></div></div>
+        <div class="film-footer"><span>Type to search</span><span><kbd>cmd</kbd> <kbd>,</kbd> Settings</span><span><kbd>esc</kbd> Close</span></div>
       </div>
-      <div id="organize-view" hidden>
-      <div class="demo-selection"><span>Move selected window to</span><span id="demo-selected-name">Website project</span></div>
-      <div class="demo-moves" role="group" aria-label="Move selected demo window">
-        <button type="button" data-move="unassigned"><kbd>0</kbd><span>Uncategorized</span></button>
-        <button type="button" data-move="work"><kbd>1</kbd><span>Work</span></button>
-        <button type="button" data-move="personal"><kbd>2</kbd><span>Personal</span></button>
-      </div>
-      <div class="demo-columns">
-        <section class="demo-pane" aria-labelledby="unassigned-title" data-drop-target="unassigned">
-          <div class="demo-pane-heading"><h3 id="unassigned-title">Uncategorized</h3><span id="unassigned-count" class="demo-count">3</span></div>
-          <div id="unassigned" class="window-list" aria-label="Uncategorized demo windows"></div>
-        </section>
-        <section class="demo-pane" aria-labelledby="workspaces-title">
-          <div class="demo-pane-heading"><h3 id="workspaces-title">Workspaces</h3><span class="demo-count">2</span></div>
-          <div class="demo-workspace" data-drop-target="work">
-            <div class="demo-workspace-heading"><h4><span>1</span>Work</h4><span id="work-count" class="demo-count">1</span></div>
-            <div id="work" class="window-list" aria-label="Work demo windows"></div>
-          </div>
-          <div class="demo-workspace" data-drop-target="personal">
-            <div class="demo-workspace-heading"><h4><span>2</span>Personal</h4><span id="personal-count" class="demo-count">1</span></div>
-            <div id="personal" class="window-list" aria-label="Personal demo windows"></div>
-          </div>
-        </section>
-      </div>
-
-      </div>
-      <div class="demo-feedback"><span id="demo-status" role="status" aria-live="polite">Choose a window, then open it.</span></div>
     </div>
-    <div class="demo-guide" id="demo-help"><span id="demo-guide-keys"><kbd>↑</kbd><kbd>↓</kbd> select <kbd>Return</kbd> open</span><span>Sample windows. Your Mac stays untouched.</span></div>
-    <noscript><p class="demo-noscript">Enable JavaScript to try the sample switcher. The Mac download works without it.</p></noscript>
-  </div>
+    <figcaption class="film-caption">
+      <div class="film-narration"><h2 id="film-title">Switch between windows.</h2><p id="film-description">Hold cmd and press Tab to find the window you need.</p></div>
+      <button type="button" id="film-toggle" aria-label="Pause demo">Pause</button>
+      <div class="film-chapters" aria-hidden="true"><span class="current">Switch</span><span>Search</span><span>Organize</span></div>
+    </figcaption>
+    <p class="sr-only">Demonstration: cmd-Tab selects individual windows. Typing filters windows. Option-Space opens the Windows overview, where pressing 1 moves a selected window into Work.</p>
+  </figure>
 </section>
 <section class="install-section" id="install" aria-labelledby="install-title">
   <div class="wrap">
