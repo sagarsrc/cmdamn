@@ -1,0 +1,1 @@
+Application icons are trademarks/artwork of their respective owners (Apple and Microsoft). They are shown solely to identify sample applications in the interactive demonstration, not as Cmdamn-owned artwork.
