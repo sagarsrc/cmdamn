@@ -1,0 +1,29 @@
+name: Publish preview release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Validate preview tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          case "$TAG" in v*-preview.*) ;; *) echo 'Unsigned automation only publishes preview tags.' >&2; exit 1 ;; esac
+      - run: swift run cmdamn-core-check
+      - run: swift run cmdamn workspace self-check
+      - name: Build universal preview
+        env:
+          TAG: ${{ github.ref_name }}
+        run: ./scripts/build-release.sh "$TAG" --preview
+      - name: Publish DMG, ZIP and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --verify-tag --prerelease --title "Cmdamn $TAG — free macOS preview" --notes-file RELEASE_NOTES.md \
+            "dist/release/$TAG/"*.dmg "dist/release/$TAG/"*.zip "dist/release/$TAG/SHA256SUMS" "dist/release/$TAG/install.sh"

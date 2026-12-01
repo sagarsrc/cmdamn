@@ -9,13 +9,19 @@ designated_requirement="=designated => identifier \"$bundle_identifier\""
 contents="$app_root/Contents"
 
 cd "$project_root"
-swift build -c "$configuration" --product cmdamn
+set -- -c "$configuration"
+if [ "${CMDAMN_UNIVERSAL:-0}" = "1" ]; then
+    set -- "$@" --arch arm64 --arch x86_64
+fi
+swift build "$@" --product cmdamn
 
-executable=$(swift build -c "$configuration" --show-bin-path)/cmdamn
+executable=$(swift build "$@" --show-bin-path)/cmdamn
 
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$project_root/Packaging/Info.plist" "$contents/Info.plist"
 plutil -replace CFBundleIdentifier -string "$bundle_identifier" "$contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "${CMDAMN_VERSION:-0.1.0}" "$contents/Info.plist"
+plutil -replace CFBundleVersion -string "${CMDAMN_BUILD_NUMBER:-1}" "$contents/Info.plist"
 cp "$executable" "$contents/MacOS/Cmdamn"
 chmod 755 "$contents/MacOS/Cmdamn"
 
@@ -28,7 +34,12 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$contents/Resources/Cmdamn.icns"
 
-codesign --force --deep --sign - --requirements "$designated_requirement" "$app_root"
+identity=${CMDAMN_SIGN_IDENTITY:--}
+if [ "$identity" = "-" ]; then
+    codesign --force --sign - --requirements "$designated_requirement" "$app_root"
+else
+    codesign --force --options runtime --timestamp --sign "$identity" "$app_root"
+fi
 codesign --verify --deep --strict "$app_root"
 
 echo "$app_root"

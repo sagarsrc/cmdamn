@@ -1,0 +1,17 @@
+name: Build and check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: swift --version
+      - run: swift build --product cmdamn
+      - run: swift run cmdamn-core-check
+      - run: swift run cmdamn workspace self-check
+      - run: sh -n scripts/build-local-app.sh scripts/build-release.sh scripts/install.sh
