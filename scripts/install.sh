@@ -3,7 +3,7 @@
 # Installs in ~/Applications without sudo. Does not alter Gatekeeper or permissions.
 set -eu
 
-version=${CMDAMN_VERSION:-v0.1.0-preview.1}
+version=${CMDAMN_VERSION:-v0.1.0-preview.2}
 destination=${CMDAMN_INSTALL_DIR:-"$HOME/Applications"}
 case "$version" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo 'Invalid CMDAMN_VERSION' >&2; exit 1 ;; esac
 case "$version" in *[!a-zA-Z0-9.-]*) echo 'Invalid CMDAMN_VERSION' >&2; exit 1 ;; esac
@@ -19,8 +19,8 @@ base="https://github.com/sagarsrc/cmdamn/releases/download/$version"
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/cmdamn-install.XXXXXX")
 trap 'rm -rf "$temporary"' EXIT HUP INT TERM
 cd "$temporary"
-curl --fail --location --proto '=https' --tlsv1.2 "$base/$archive" -o "$archive"
-curl --fail --location --proto '=https' --tlsv1.2 "$base/SHA256SUMS" -o SHA256SUMS
+curl --fail --location --http1.1 --connect-timeout 15 --max-time 180 --retry 2 --proto '=https' --tlsv1.2 "$base/$archive" -o "$archive"
+curl --fail --location --http1.1 --connect-timeout 15 --max-time 180 --retry 2 --proto '=https' --tlsv1.2 "$base/SHA256SUMS" -o SHA256SUMS
 awk -v file="$archive" '$2 == file { print; found=1 } END { if (!found) exit 1 }' SHA256SUMS > archive.sha256
 shasum -a 256 -c archive.sha256
 ditto -x -k "$archive" unpacked

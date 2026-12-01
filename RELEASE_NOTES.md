@@ -26,3 +26,5 @@ The universal binary contains both architectures. Local UI testing was on Apple 
 Workspaces do not replace native macOS Spaces or restore full application sessions. Apache-2.0 licensed. Bug reports and focused pull requests are welcome.
 
 [Download page](https://sagarsrc.github.io/cmdamn/) · [Source](https://github.com/sagarsrc/cmdamn) · [Issues](https://github.com/sagarsrc/cmdamn/issues)
+
+The terminal installer uses HTTP/1.1 with bounded connection/download timeouts and retries for macOS curl compatibility.
