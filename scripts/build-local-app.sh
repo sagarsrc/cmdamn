@@ -18,6 +18,8 @@ swift build "$@" --product cmdamn
 executable=$(swift build "$@" --show-bin-path)/cmdamn
 
 mkdir -p "$contents/MacOS" "$contents/Resources"
+cp "$project_root/LICENSE" "$contents/Resources/LICENSE.txt"
+cp "$project_root/NOTICE" "$contents/Resources/NOTICE.txt"
 cp "$project_root/Packaging/Info.plist" "$contents/Info.plist"
 plutil -replace CFBundleIdentifier -string "$bundle_identifier" "$contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "${CMDAMN_VERSION:-0.1.0}" "$contents/Info.plist"
