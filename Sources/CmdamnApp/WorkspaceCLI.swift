@@ -94,6 +94,7 @@ enum WorkspaceCLI {
         ShortcutPreferences.runChecks()
         GlobalShortcutMonitor.runRoutingChecks()
         OverviewKeyboardState.runChecks()
+        checkEmptyUncategorizedFallback()
         precondition(workspaceNumber(forKeyCode: 18) == 1 &&
                      workspaceNumber(forKeyCode: 25) == 9 &&
                      workspaceNumber(forKeyCode: 29) == 0,
@@ -569,6 +570,38 @@ enum WorkspaceCLI {
         let ambiguous = WorkspaceStore(defaults: defaults, observeChanges: false)
         ambiguous.reconcileWindowBindings([live])
         precondition(ambiguous.windows(in: historicalID, from: [live]).isEmpty && ambiguous.windows(in: anotherID, from: [live]).isEmpty, "Deduplication must not make a cross-workspace generic-title claim seem unambiguous")
+    }
+
+    private static func checkEmptyUncategorizedFallback() {
+        let suite = "com.sagarsarkale.cmdamn.check.empty-uncategorized.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults, observeChanges: false)
+        let first = store.create(name: "First")!
+        let recent = store.create(name: "Recent")!
+        let empty = store.create(name: "Empty")!
+        let firstWindow = WindowItem(id: 1301, processIdentifier: -105, applicationName: "Editor", title: "First", lastSeenOrder: 0)
+        let recentWindow = WindowItem(id: 1302, processIdentifier: -105, applicationName: "Editor", title: "Recent", lastSeenOrder: 1)
+        let unassigned = WindowItem(id: 1303, processIdentifier: -106, applicationName: "Other", title: "Inbox", lastSeenOrder: 2)
+        let windows = [firstWindow, recentWindow]
+        store.assign(firstWindow, to: first)
+        store.assign(recentWindow, to: recent)
+        store.activate(id: first)
+        store.activate(id: recent)
+        store.activate(id: empty)
+        store.activateUncategorized()
+        let originalOrder = store.activationOrder
+        precondition(store.fallbackFromEmptyUncategorized(from: windows + [unassigned]) == nil && store.activationOrder == originalOrder, "Nonempty Uncategorized must retain its scope and MRU")
+        precondition(store.fallbackFromEmptyUncategorized(from: []) == nil && store.activationOrder == originalOrder, "No live windows must leave the scope unchanged")
+        var activations = 0
+        store.onActivate = { _ in activations += 1 }
+        precondition(store.fallbackFromEmptyUncategorized(from: windows) == recent, "Empty Uncategorized must fall back by MRU, skipping empty workspaces")
+        precondition(store.activeID == recent && !store.isUncategorizedActive && activations == 0, "Fallback must update scope without activating windows before selection")
+        let restored = WorkspaceStore(defaults: defaults, observeChanges: false)
+        precondition(restored.activeID == recent && restored.activationOrder.first == recent.uuidString, "Fallback scope and MRU must persist")
+        precondition(store.fallbackFromEmptyUncategorized(from: [firstWindow]) == nil && store.activeID == recent, "A named workspace must retain its scope even when empty")
+        store.activateUncategorized()
+        precondition(store.fallbackFromEmptyUncategorized(from: [firstWindow]) == first, "Closed windows must be skipped when finding the last live workspace")
     }
 
     private static func checkFollowingExternalWindowFocus() {

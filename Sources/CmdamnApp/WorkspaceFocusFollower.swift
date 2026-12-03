@@ -3,6 +3,9 @@ import CmdamnCore
 
 /// Observes external window focus. Following updates Cmdamn's scope only; it
 /// never activates an application, raises a window, or changes membership.
+/// The one membership exception: a window that has just appeared (a newly
+/// opened app) is adopted into the active named workspace instead of pulling
+/// the scope back to Uncategorized. App rules and manual moves still win.
 @MainActor
 final class WorkspaceFocusFollower: NSObject {
     static let defaultsKey = "followFocusedWindowWorkspace"
@@ -12,11 +15,13 @@ final class WorkspaceFocusFollower: NSObject {
     /// Root controller suppresses following while its switchers/settings own UI.
     var shouldFollowFocus: () -> Bool = { true }
     var onFollow: ((WindowItem) -> Void)?
+    var onAdopt: ((WindowItem, VirtualWorkspace) -> Void)?
     private let store: WorkspaceStore
     private let provider: WindowProvider
     private var pollingTask: Task<Void, Never>?
     private var requestInFlight = false
     private var gate = FocusObservationGate()
+    private var adoption = NewWindowAdoption()
 
     init(store: WorkspaceStore, provider: WindowProvider) {
         self.store = store
@@ -44,6 +49,7 @@ final class WorkspaceFocusFollower: NSObject {
         pollingTask = nil
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         invalidatePendingObservation()
+        adoption.reset()
     }
 
     func suspendForProgrammaticActivation(settlingTime: TimeInterval = 0.8) {
@@ -103,14 +109,51 @@ final class WorkspaceFocusFollower: NSObject {
                 $0.id == window.id && $0.processIdentifier == window.processIdentifier
                     && $0.sessionIdentifier == window.sessionIdentifier
             }) else { return }
+            if self.adoptIfNew(window, from: windows) { return }
             if self.store.followFocusedWindow(window, from: windows) { self.onFollow?(window) }
         }
+    }
+
+    /// A freshly opened app must not yank the scope to Uncategorized. When the
+    /// confirmed focused window is one the catalog has just gained, adopt it —
+    /// and any same-app windows that appeared alongside it — into the active
+    /// named workspace. Windows that already existed keep the normal follow
+    /// behavior, so deliberately uncategorized windows are never re-captured.
+    private func adoptIfNew(_ window: WindowItem, from windows: [WindowItem]) -> Bool {
+        let arrivals = adoption.newArrivals(in: windows)
+        guard arrivals.contains(where: { $0.id == window.id }),
+              let activeID = store.activeID,
+              let group = store.groups.first(where: { $0.id == activeID }) else { return false }
+        let adopted = arrivals.filter {
+            $0.processIdentifier == window.processIdentifier
+                && store.owner(of: $0, excluding: nil, from: windows) == nil
+        }
+        guard !adopted.isEmpty else { return false }
+        for candidate in adopted { store.move(candidate, to: activeID) }
+        onAdopt?(window, group)
+        onFollow?(window)
+        return true
     }
 
     isolated deinit {
         pollingTask?.cancel()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
+}
+
+/// Tracks which catalog windows have already been observed so a just-opened
+/// window can be told apart from an existing one being focused. The first
+/// snapshot after launch/restart only seeds; it never reports arrivals.
+private struct NewWindowAdoption {
+    private var known: Set<UInt32>?
+
+    mutating func newArrivals(in windows: [WindowItem]) -> [WindowItem] {
+        defer { known = Set(windows.map(\.id)) }
+        guard let known else { return [] }
+        return windows.filter { !known.contains($0.id) }
+    }
+
+    mutating func reset() { known = nil }
 }
 
 /// Two consecutive observations debounce activation transitions. A generation
@@ -182,5 +225,15 @@ extension WorkspaceFocusFollower {
         precondition(!startupGate.observe(first, token: startupToken, at: 1) && !startupGate.observe(first, token: startupToken, at: 1.35), "Seeding actual focus during an immediate startup switch must prevent empty-workspace bounce")
         gate.invalidate()
         precondition(!gate.observe(second, token: suspendedToken, at: 4), "Application change must cancel pending old focus replies")
+
+        var adoption = NewWindowAdoption()
+        let third = WindowItem(id: 3, processIdentifier: 20, applicationName: "New app", title: "Document", lastSeenOrder: 2, sessionIdentifier: "focus-check")
+        precondition(adoption.newArrivals(in: [first, second]).isEmpty, "The seeding snapshot must not report existing windows as new")
+        precondition(adoption.newArrivals(in: [first, second]).isEmpty, "An unchanged catalog must not report arrivals")
+        precondition(adoption.newArrivals(in: [first, second, third]).map(\.id) == [3], "Only the just-appeared window may be adopted")
+        precondition(adoption.newArrivals(in: [first, third]).isEmpty, "A departed window must not resurface as new while siblings persist")
+        precondition(adoption.newArrivals(in: [first, second, third]).map(\.id) == [2], "A window missing from the prior snapshot is new even if seen earlier")
+        adoption.reset()
+        precondition(adoption.newArrivals(in: [first, second, third]).isEmpty, "Restart must reseed without adopting the whole catalog")
     }
 }

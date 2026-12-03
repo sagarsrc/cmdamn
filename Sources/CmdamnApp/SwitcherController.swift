@@ -51,6 +51,9 @@ final class SwitcherController {
             self.presentedWorkspace = choice
             self.preferredWindowIDs[choice] = window.id
         }
+        follower.onAdopt = { [weak self] window, group in
+            self?.assignmentFeedback.show("Added to \(group.name)", detail: "\(window.applicationName) · \(window.title)")
+        }
         return follower
     }()
     private lazy var preferencesFiles: PreferencesFileController = {
@@ -301,6 +304,10 @@ final class SwitcherController {
         searchAll = searchGlobally || (workspaces.activeID == nil && !workspaces.isUncategorizedActive)
         let allWindows = windowProvider.currentWindows()
         sourceWindows = allWindows
+        if mode == .cycling, !activeAppOnly, !onlyUncategorized, !searchAll,
+           let fallback = workspaces.fallbackFromEmptyUncategorized(from: allWindows) {
+            presentedWorkspace = .named(fallback)
+        }
         let windows = scopedWindows()
         let name = workspaces.isUncategorizedActive
             ? "Uncategorized"

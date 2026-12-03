@@ -659,6 +659,21 @@ final class WorkspaceStore: NSObject {
         applyPreparedConfigurationState(try prepareConfigurationState(state))
     }
 
+    /// Recover the window-cycle scope without raising windows before selection.
+    @discardableResult
+    func fallbackFromEmptyUncategorized(from windows: [WindowItem]) -> UUID? {
+        guard isUncategorizedActive, uncategorizedWindows(from: windows).isEmpty else { return nil }
+        let fallback = activationOrder.compactMap(UUID.init(uuidString:)).first { id in
+            groups.contains(where: { $0.id == id }) && !self.windows(in: id, from: windows).isEmpty
+        }
+        guard let fallback else { return nil }
+        activeID = fallback
+        isUncategorizedActive = false
+        promoteActivation(fallback.uuidString)
+        save()
+        return fallback
+    }
+
     func activate(id: UUID) {
         guard groups.contains(where: { $0.id == id }) else { return }
         activeID = id
