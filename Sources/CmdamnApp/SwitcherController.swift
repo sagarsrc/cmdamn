@@ -255,7 +255,7 @@ final class SwitcherController {
             }
             if self.workspaces.move(window, to: target) {
                 let name = self.workspaces.groups.first(where: { $0.id == target })?.name ?? "Uncategorized"
-                self.assignmentFeedback.show("Moved to \(name)", detail: "\(window.applicationName) · \(window.title)")
+                self.assignmentFeedback.show("Moved to \(name)", detail: window.applicationName)
             }
         }
     }

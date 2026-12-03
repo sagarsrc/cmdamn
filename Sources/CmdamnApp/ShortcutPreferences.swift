@@ -5,6 +5,7 @@ final class ShortcutPreferences: @unchecked Sendable {
     static let shared = ShortcutPreferences()
     static let defaultsKey = "customShortcuts.v2"
     static let overviewMigrationKey = "shortcutOverviewDefault.v3"
+    static let moveGestureMigrationKey = "shortcutMoveGestureDefault.v6"
     static let workspaceCycleMigrationKey = "shortcutWorkspaceCycleDefault.v4"
     var isRecording = false
     private let defaults: UserDefaults
@@ -14,6 +15,7 @@ final class ShortcutPreferences: @unchecked Sendable {
         bindings = defaults.data(forKey: Self.defaultsKey).flatMap { try? JSONDecoder().decode([ShortcutCommand: ShortcutBinding].self, from: $0) } ?? [:]
         migrateOverviewDefaultIfNeeded()
         migrateWorkspaceCycleDefaultIfNeeded()
+        migrateMoveGestureDefaultIfNeeded()
     }
     func binding(_ command: ShortcutCommand) -> ShortcutBinding { bindings[command] ?? command.defaultBinding }
     var allBindings: [ShortcutCommand: ShortcutBinding] {
@@ -25,6 +27,14 @@ final class ShortcutPreferences: @unchecked Sendable {
         guard (0...127).contains(binding.keyCode) else { return "Unsupported shortcut key code \(binding.keyCode)." }
         guard binding.flags.intersection(ShortcutBinding.modifierMask).rawValue == binding.modifiers else { return "Unsupported shortcut modifiers." }
         guard !binding.rightCommand || binding.flags.contains(.maskCommand) else { return "Right Command requires the Command modifier." }
+        guard !binding.rightOption || binding.flags.contains(.maskAlternate) else { return "Right Option requires the Option modifier." }
+        if binding.gesture != nil {
+            guard command == .moveWindow, binding.modifiers == 0, !binding.rightCommand,
+                  !binding.rightOption, workspaceNumber(forKeyCode: binding.keyCode) != nil else {
+                return "Double-tap Right Command is only supported for moving windows, without additional modifiers."
+            }
+            return nil
+        }
         if binding.enabled {
             if command.isCycle, binding.flags.contains(.maskShift) { return "Shift is reserved for reversing this cycle. Record without Shift." }
             guard !binding.flags.isEmpty else { return "Include Command, Option, or Control." }
@@ -34,7 +44,7 @@ final class ShortcutPreferences: @unchecked Sendable {
             if command != .cycleWindows, binding.keyCode == 48, binding.flags == .maskCommand { return "Command-Tab is reserved for active workspace windows." }
             for other in ShortcutCommand.allCases where other != command {
                 let candidate = bindings[other] ?? other.defaultBinding
-                guard candidate.enabled else { continue }
+                guard candidate.enabled, candidate.gesture == nil else { continue }
                 let sameKey = (command.isNumberFamily && workspaceNumber(forKeyCode: candidate.keyCode) != nil) || (other.isNumberFamily && workspaceNumber(forKeyCode: binding.keyCode) != nil) || candidate.keyCode == binding.keyCode
                 let flagsOverlap = candidate.flags == binding.flags || ((command.isCycle || other.isCycle) && candidate.flags.subtracting(.maskShift) == binding.flags.subtracting(.maskShift))
                 // Ordinary Command also captures Right Command; those overlap.
@@ -77,6 +87,7 @@ final class ShortcutPreferences: @unchecked Sendable {
         defaults.set(prepared.data, forKey: Self.defaultsKey)
         defaults.set(true, forKey: Self.overviewMigrationKey)
         defaults.set(true, forKey: Self.workspaceCycleMigrationKey)
+        defaults.set(true, forKey: Self.moveGestureMigrationKey)
     }
 
     func replaceBindings(_ proposed: [ShortcutCommand: ShortcutBinding]) throws {
@@ -130,6 +141,18 @@ final class ShortcutPreferences: @unchecked Sendable {
         }
         persist()
         defaults.set(true, forKey: Self.workspaceCycleMigrationKey)
+    }
+
+    /// Replace either shipped move chord once; keep disabled and custom bindings.
+    private func migrateMoveGestureDefaultIfNeeded() {
+        guard !defaults.bool(forKey: Self.moveGestureMigrationKey) else { return }
+        let previousShift = ShortcutBinding(keyCode: 18, modifiers: CGEventFlags([.maskCommand, .maskShift]).rawValue, rightCommand: true)
+        let previousOption = ShortcutBinding(keyCode: 18, modifiers: CGEventFlags([.maskCommand, .maskAlternate]).rawValue, rightCommand: true, rightOption: true)
+        if bindings[.moveWindow] == nil || bindings[.moveWindow] == previousShift || bindings[.moveWindow] == previousOption {
+            bindings[.moveWindow] = ShortcutCommand.moveWindow.defaultBinding
+            persist()
+        }
+        defaults.set(true, forKey: Self.moveGestureMigrationKey)
     }
 
     /// An explicit user request can update these two commands together, without

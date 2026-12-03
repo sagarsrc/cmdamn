@@ -10,13 +10,13 @@ extension ShortcutPreferences {
         precondition(switchBinding.matches(code: 19, flags: .maskCommand, rightDown: true, leftDown: false, numbers: true))
         precondition(!switchBinding.matches(code: 19, flags: .maskCommand, rightDown: false, leftDown: true, numbers: true), "Left Command-number must pass through")
         precondition(!switchBinding.matches(code: 19, flags: .maskCommand, rightDown: true, leftDown: true, numbers: true), "Both Command keys must not be mistaken for Right Command alone")
-        precondition(preferences.binding(.moveWindow).matches(code: 29, flags: [.maskCommand, .maskShift], rightDown: true, leftDown: false, numbers: true))
+        precondition(!preferences.binding(.moveWindow).matches(code: 29, flags: [], rightDown: false, leftDown: false, numbers: true), "Gesture bindings must never capture ordinary numbers as a chord")
         precondition(!preferences.binding(.moveWindow).matches(code: 20, flags: [.maskCommand, .maskShift], rightDown: false, leftDown: true, numbers: true), "Screenshot shortcuts must pass through")
         let cycle = preferences.binding(.cycleWorkspaces)
         precondition(cycle.matches(code: 48, flags: [.maskAlternate, .maskShift], rightDown: false, leftDown: false, allowReverse: true))
         precondition(cycle.held(in: [.maskAlternate, .maskShift], rightDown: false))
         precondition(!cycle.held(in: .maskShift, rightDown: false))
-        precondition(ShortcutBinding.parse("Right Cmd + Shift + 1") == preferences.binding(.moveWindow))
+        precondition(ShortcutBinding.parse("Double-tap Right Cmd, then 1–9 / 0") == preferences.binding(.moveWindow))
         precondition(ShortcutBinding.parse("Option + Tab") == cycle)
         precondition(ShortcutBinding.parse("Just Anything") == nil)
         precondition(preferences.set(cycle, for: .search) != nil, "Duplicate shortcut must be rejected")
@@ -31,6 +31,7 @@ extension ShortcutPreferences {
         preferences.reset()
         precondition(preferences.binding(.search) == ShortcutCommand.search.defaultBinding)
         precondition(!preferences.binding(.search).enabled && preferences.binding(.overview).title == "Option + Space")
+        runMoveWindowMigrationChecks()
         runMigrationChecks()
         runWorkspaceCycleMigrationChecks()
     }
@@ -110,12 +111,26 @@ extension GlobalShortcutMonitor {
         _ = route(55, flags: .maskCommand, type: .flagsChanged)
         precondition(!route(18, flags: .maskCommand), "Left Command-number must not switch workspaces")
         _ = route(55, flags: [], type: .flagsChanged)
+        precondition(preferences.set(ShortcutBinding.parse("Right Option + Right Cmd + 1")!, for: .moveWindow) == nil)
         _ = route(54, flags: .maskCommand, type: .flagsChanged)
         precondition(route(19, flags: .maskCommand))
         precondition(actions.last == .selectWorkspaceNumber(2, continueWindowCycle: false))
-        precondition(route(29, flags: [.maskCommand, .maskShift]))
+        precondition(!route(29, flags: [.maskCommand, .maskAlternate]), "Move requires physical Right Option")
+        _ = route(58, flags: [.maskCommand, .maskAlternate], type: .flagsChanged)
+        precondition(!route(29, flags: [.maskCommand, .maskAlternate]), "Left Option must pass through")
+        _ = route(61, flags: [.maskCommand, .maskAlternate], type: .flagsChanged)
+        precondition(!route(29, flags: [.maskCommand, .maskAlternate]), "Both Option keys must pass through")
+        _ = route(58, flags: [.maskCommand, .maskAlternate], type: .flagsChanged)
+        for (code, number): (CGKeyCode, Int) in [(18, 1), (19, 2), (20, 3), (21, 4), (23, 5), (22, 6), (26, 7), (28, 8), (25, 9), (29, 0)] {
+            precondition(route(code, flags: [.maskCommand, .maskAlternate]))
+            precondition(actions.last == .moveFocusedWindowToWorkspaceNumber(number))
+        }
+        _ = route(55, flags: [.maskCommand, .maskAlternate], type: .flagsChanged)
+        precondition(!route(18, flags: [.maskCommand, .maskAlternate]), "Both Command keys must pass through")
+        _ = route(55, flags: [.maskCommand, .maskAlternate], type: .flagsChanged)
         precondition(actions.last == .moveFocusedWindowToWorkspaceNumber(0))
         _ = route(54, flags: [], type: .flagsChanged)
+        _ = route(61, flags: [], type: .flagsChanged)
         precondition(!route(18, flags: [.maskCommand, .maskControl]), "Removed compatibility chord must pass through")
         precondition(route(48, flags: .maskAlternate))
         precondition(actions.last == .cycleWorkspaces(false), "Option-Tab must switch workspaces")
@@ -136,6 +151,7 @@ extension GlobalShortcutMonitor {
         precondition(actions.last == .cycleForward)
         _ = route(59, flags: [], type: .flagsChanged)
         precondition(actions.last == .commandReleased, "Custom held modifier must commit the cycle on release")
+        runMoveGestureRoutingChecks()
         preferences.isRecording = true
         precondition(!route(48, flags: .maskAlternate), "Recording shortcuts must pause interception")
     }
@@ -165,5 +181,104 @@ extension ShortcutPreferences {
         defaults.set(try! JSONEncoder().encode([ShortcutCommand.cycleWindows: old, .cycleUncategorized: ShortcutCommand.cycleUncategorized.defaultBinding]), forKey: defaultsKey)
         let conflict = ShortcutPreferences(defaults: defaults)
         precondition(conflict.binding(.cycleWindows) == old && !conflict.binding(.cycleWorkspaces).enabled, "New workspace default must not steal another customized Option-Tab binding")
+    }
+}
+
+extension ShortcutPreferences {
+    private static func runMoveWindowMigrationChecks() {
+        let suite = "com.sagarsarkale.cmdamn.move-window.check.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // Decode the pre-upgrade format, which has no rightOption property.
+        let oldJSON = Data(#"{"keyCode":18,"modifiers":1179648,"rightCommand":true,"enabled":true}"#.utf8)
+        let previous = try! JSONDecoder().decode(ShortcutBinding.self, from: oldJSON)
+        precondition(previous == ShortcutBinding.parse("Right Cmd + Shift + 1")!)
+        defaults.set(try! JSONEncoder().encode([ShortcutCommand.moveWindow: previous]), forKey: defaultsKey)
+        let migrated = ShortcutPreferences(defaults: defaults)
+        precondition(migrated.binding(.moveWindow) == ShortcutCommand.moveWindow.defaultBinding)
+        precondition(migrated.set(previous, for: .moveWindow) == nil)
+        precondition(ShortcutPreferences(defaults: defaults).binding(.moveWindow) == previous, "Later edits survive relaunch")
+        let portable = try! PortableShortcutBinding(ShortcutCommand.moveWindow.defaultBinding)
+        let restored = try! JSONDecoder().decode(PortableShortcutBinding.self, from: JSONEncoder().encode(portable)).binding()
+        precondition(restored == ShortcutCommand.moveWindow.defaultBinding, "Export/import retains the move gesture")
+        defaults.removePersistentDomain(forName: suite)
+        let oldOption = ShortcutBinding.parse("Right Option + Right Cmd + 1")!
+        defaults.set(try! JSONEncoder().encode([ShortcutCommand.moveWindow: oldOption]), forKey: defaultsKey)
+        precondition(ShortcutPreferences(defaults: defaults).binding(.moveWindow) == ShortcutCommand.moveWindow.defaultBinding)
+        defaults.removePersistentDomain(forName: suite)
+        var disabled = oldOption; disabled.enabled = false
+        defaults.set(try! JSONEncoder().encode([ShortcutCommand.moveWindow: disabled]), forKey: defaultsKey)
+        precondition(ShortcutPreferences(defaults: defaults).binding(.moveWindow) == disabled, "Upgrade preserves disabled bindings")
+        defaults.removePersistentDomain(forName: suite)
+        let custom = ShortcutBinding.parse("Control + Shift + 1")!
+        defaults.set(try! JSONEncoder().encode([ShortcutCommand.moveWindow: custom]), forKey: defaultsKey)
+        precondition(ShortcutPreferences(defaults: defaults).binding(.moveWindow) == custom)
+        defaults.removePersistentDomain(forName: suite)
+        let conflict = ShortcutBinding.parse("Option + Cmd + 2")!
+        defaults.set(try! JSONEncoder().encode([ShortcutCommand.search: conflict, .moveWindow: previous]), forKey: defaultsKey)
+        let preserved = ShortcutPreferences(defaults: defaults)
+        precondition(preserved.binding(.search) == conflict && preserved.binding(.moveWindow) == ShortcutCommand.moveWindow.defaultBinding, "Gesture upgrade frees the old chord and preserves app shortcuts")
+    }
+}
+
+extension GlobalShortcutMonitor {
+    private static func runMoveGestureRoutingChecks() {
+        let suite = "com.sagarsarkale.cmdamn.move-gesture.check.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = ShortcutPreferences(defaults: defaults)
+        var actions: [ShortcutAction] = []
+        let monitor = GlobalShortcutMonitor(preferences: preferences, actionDelivery: { actions.append($0) })
+        var time = 10.0
+        @discardableResult
+        func route(_ code: CGKeyCode, _ flags: CGEventFlags = [], _ type: CGEventType = .keyDown, advance: Double = 0.05) -> Bool {
+            time += advance
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: type != .keyUp)!
+            event.flags = flags
+            event.timestamp = UInt64(time * 1_000_000_000)
+            return monitor.process(type: type, event: event) == nil
+        }
+        func tap(_ code: CGKeyCode = 54) {
+            route(code, .maskCommand, .flagsChanged)
+            route(code, [], .flagsChanged)
+        }
+        func arm() { tap(); tap() }
+        for (code, number): (CGKeyCode, Int) in [(18, 1), (19, 2), (20, 3), (21, 4), (23, 5), (22, 6), (26, 7), (28, 8), (25, 9), (29, 0)] {
+            arm()
+            precondition(route(code))
+            precondition(actions.last == .moveFocusedWindowToWorkspaceNumber(number))
+            let count = actions.count
+            precondition(route(code), "Held destination must not leak repeat digits or repeat the move")
+            precondition(actions.count == count)
+            precondition(route(code, [], .keyUp))
+            precondition(!route(code), "Only one destination is captured")
+        }
+        precondition(!route(18, [.maskCommand, .maskAlternate]), "Former move chord must reach apps")
+        tap(); precondition(!route(18), "Single tap must leave numbers alone")
+        tap(55); tap(55); precondition(!route(18), "Left Command must not arm moves")
+        arm(); precondition(!route(18, advance: 1.6), "Armed gesture expires")
+        tap(); time += 0.5; tap(); precondition(!route(18), "Slow double tap must not arm")
+        route(54, .maskCommand, .flagsChanged)
+        route(54, [], .flagsChanged, advance: 0.5)
+        tap(); precondition(!route(18), "Long press must not count as a tap")
+        arm(); precondition(!route(0)); precondition(!route(18), "Other typing cancels and passes through")
+        arm(); precondition(route(53)); precondition(!route(18), "Escape cancels")
+        arm(); route(0, [], .leftMouseDown); precondition(!route(18), "Mouse clicks cancel")
+        tap(); route(0, .maskCommand); route(54, .maskCommand, .flagsChanged)
+        route(54, [], .flagsChanged); precondition(!route(18), "A Command shortcut between taps cancels")
+        arm(); precondition(!route(18, .maskControl)); precondition(!route(18), "Modified numbers cancel and reach apps")
+        arm(); route(54, .maskCommand, .flagsChanged); precondition(route(19, .maskCommand)); precondition(actions.last == .selectWorkspaceNumber(2, continueWindowCycle: false), "Right Command-number still switches instead of moving")
+        route(54, [], .flagsChanged)
+        var disabled = preferences.binding(.moveWindow); disabled.enabled = false
+        precondition(preferences.set(disabled, for: .moveWindow) == nil)
+        arm(); precondition(!route(18), "Disabling the binding disables the gesture")
+        precondition(preferences.set(ShortcutCommand.moveWindow.defaultBinding, for: .moveWindow) == nil)
+        monitor.isPresenting = true
+        arm(); precondition(!route(18), "Switcher input must not arm a move")
+        monitor.isPresenting = false
+        preferences.isRecording = true
+        arm(); precondition(!route(18))
+        preferences.isRecording = false
+        precondition(!route(18), "Recording must not leave an armed gesture behind")
     }
 }

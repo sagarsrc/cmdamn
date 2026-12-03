@@ -9,7 +9,9 @@ final class ShortcutSettingsView: NSStackView {
     private var recording: ShortcutCommand?
     private var eventMonitor: Any?
     private var flagsMonitor: Any?
+    private var recordingGesture = WorkspaceMoveGesture()
     private var rightDown = false
+    private var rightOptionDown = false
     private var closeObserver: NSObjectProtocol?
 
     init() {
@@ -164,14 +166,27 @@ final class ShortcutSettingsView: NSStackView {
         guard let command = ShortcutCommand(rawValue: button.identifier?.rawValue ?? "") else { return }
         recording = command
         ShortcutPreferences.shared.isRecording = true
+        recordingGesture.reset()
         rightDown = false
+        rightOptionDown = false
         feedback.textColor = .secondaryLabelColor
-        feedback.stringValue = "Press a shortcut for \(command.title.lowercased()). Escape cancels."
+        feedback.stringValue = command == .moveWindow
+            ? "Double-tap and release Right Cmd, or press a modifier shortcut. Escape cancels."
+            : "Press a shortcut for \(command.title.lowercased()). Escape cancels."
         refreshRecorders()
         flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             guard let self else { return event }
+            if self.recording == .moveWindow,
+               self.recordingGesture.process(type: .flagsChanged, code: Int64(event.keyCode),
+                   flags: CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)), time: event.timestamp) == .armed {
+                self.stopRecording()
+                self.save(ShortcutCommand.moveWindow.defaultBinding, command: .moveWindow)
+                return event
+            }
             if event.keyCode == 54 { self.rightDown = event.modifierFlags.contains(.command) ? !self.rightDown : false }
             if !event.modifierFlags.contains(.command) { self.rightDown = false }
+            if event.keyCode == 61 { self.rightOptionDown = event.modifierFlags.contains(.option) ? !self.rightOptionDown : false }
+            if !event.modifierFlags.contains(.option) { self.rightOptionDown = false }
             return event
         }
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -182,7 +197,7 @@ final class ShortcutSettingsView: NSStackView {
                 return nil
             }
             let modifiers = CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)).intersection(ShortcutBinding.modifierMask)
-            let binding = ShortcutBinding(keyCode: Int64(event.keyCode), modifiers: modifiers.rawValue, rightCommand: self.rightDown)
+            let binding = ShortcutBinding(keyCode: Int64(event.keyCode), modifiers: modifiers.rawValue, rightCommand: self.rightDown, rightOption: self.rightOptionDown)
             self.stopRecording()
             self.save(binding, command: command)
             return nil
@@ -194,6 +209,7 @@ final class ShortcutSettingsView: NSStackView {
         if let flagsMonitor { NSEvent.removeMonitor(flagsMonitor) }
         flagsMonitor = nil
         recording = nil
+        recordingGesture.reset()
         ShortcutPreferences.shared.isRecording = false
         refreshRecorders()
     }

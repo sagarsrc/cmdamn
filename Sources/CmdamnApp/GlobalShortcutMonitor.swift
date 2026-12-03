@@ -13,6 +13,10 @@ final class GlobalShortcutMonitor: @unchecked Sendable {
     private var uncategorizedCycleBinding: ShortcutBinding?
     private var rightCommandDown = false
     private var leftCommandDown = false
+    private var rightOptionDown = false
+    private var leftOptionDown = false
+    private var moveGesture = WorkspaceMoveGesture()
+    private var consumedMoveKey: Int64?
     var isPresenting = false
     var capturesTyping = false
     private var attemptedCreation = false
@@ -32,6 +36,9 @@ final class GlobalShortcutMonitor: @unchecked Sendable {
         let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
             | CGEventMask(1 << CGEventType.keyUp.rawValue)
             | CGEventMask(1 << CGEventType.flagsChanged.rawValue)
+            | CGEventMask(1 << CGEventType.leftMouseDown.rawValue)
+            | CGEventMask(1 << CGEventType.rightMouseDown.rawValue)
+            | CGEventMask(1 << CGEventType.otherMouseDown.rawValue)
 
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -58,35 +65,62 @@ final class GlobalShortcutMonitor: @unchecked Sendable {
         runLoopSource = nil
         eventTap = nil
         attemptedCreation = false
+        moveGesture.reset()
+        consumedMoveKey = nil
         rightCommandDown = false
         leftCommandDown = false
+        rightOptionDown = false
+        leftOptionDown = false
     }
 
     func process(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            moveGesture.reset()
             if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
             return Unmanaged.passUnretained(event)
         }
 
-        if preferences.isRecording { return Unmanaged.passUnretained(event) }
+        if preferences.isRecording {
+            moveGesture.reset()
+            return Unmanaged.passUnretained(event)
+        }
         let flags = event.flags
         let commandDown = flags.contains(.maskCommand)
         let optionDown = flags.contains(.maskAlternate)
         let code = event.getIntegerValueField(.keyboardEventKeycode)
 
+        if let consumed = consumedMoveKey, code == consumed, type == .keyDown || type == .keyUp {
+            if type == .keyUp { consumedMoveKey = nil }
+            return nil
+        }
+        let moveBinding = preferences.binding(.moveWindow)
+        if moveBinding.enabled, moveBinding.gesture == .doubleTapRightCommand, !isPresenting {
+            switch moveGesture.process(type: type, code: code, flags: flags, time: Double(event.timestamp) / 1_000_000_000) {
+            case .move(let number):
+                consumedMoveKey = code
+                deliver(.moveFocusedWindowToWorkspaceNumber(number))
+                return nil
+            case .cancel: return nil
+            case .armed, .passThrough: break
+            }
+        } else { moveGesture.reset() }
+
         if type == .flagsChanged {
             if code == 54 { rightCommandDown = commandDown ? !rightCommandDown : false }
             if code == 55 { leftCommandDown = commandDown ? !leftCommandDown : false }
+            if code == 61 { rightOptionDown = optionDown ? !rightOptionDown : false }
+            if code == 58 { leftOptionDown = optionDown ? !leftOptionDown : false }
+            if !optionDown { rightOptionDown = false; leftOptionDown = false }
             if !commandDown {
                 rightCommandDown = false
                 leftCommandDown = false
             }
-            if observedUncategorizedCycle, let binding = uncategorizedCycleBinding, !binding.held(in: flags, rightDown: rightCommandDown) {
+            if observedUncategorizedCycle, let binding = uncategorizedCycleBinding, !binding.held(in: flags, rightDown: rightCommandDown, rightOptionDown: rightOptionDown) {
                 observedUncategorizedCycle = false
                 uncategorizedCycleBinding = nil
                 deliver(.uncategorizedModifierReleased)
             }
-            let commandReleased = observedCommandCycle && !(commandCycleBinding?.held(in: flags, rightDown: rightCommandDown) ?? commandDown)
+            let commandReleased = observedCommandCycle && !(commandCycleBinding?.held(in: flags, rightDown: rightCommandDown, rightOptionDown: rightOptionDown) ?? commandDown)
             if commandReleased { observedCommandCycle = false; commandCycleBinding = nil }
             if commandReleased { deliver(.commandReleased) }
             return Unmanaged.passUnretained(event)
@@ -117,7 +151,8 @@ final class GlobalShortcutMonitor: @unchecked Sendable {
                 let binding = preferences.binding(command)
                 guard binding.matches(code: code, flags: flags,
                     rightDown: rightCommandDown, leftDown: leftCommandDown,
-                    numbers: command.isNumberFamily, allowReverse: command.isCycle) else { continue }
+                    numbers: command.isNumberFamily, allowReverse: command.isCycle,
+                    rightOptionDown: rightOptionDown, leftOptionDown: leftOptionDown) else { continue }
                 route(command: command, binding: binding, code: code, flags: flags)
                 return nil
             }

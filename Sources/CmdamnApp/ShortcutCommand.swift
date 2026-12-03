@@ -75,8 +75,8 @@ enum ShortcutCommand: String, CaseIterable, Codable, Sendable {
                 behavior: .selectWorkspaceNumber)
         case .moveWindow:
             Definition(title: "Move focused window",
-                help: "1–9 moves to a workspace; 0 unassigns.",
-                defaultBinding: ShortcutBinding(keyCode: 18, modifiers: CGEventFlags([.maskCommand, .maskShift]).rawValue, rightCommand: true),
+                help: "Double-tap Right Cmd, release, then press 1–9 or 0. Or record a modifier shortcut.",
+                defaultBinding: ShortcutBinding(keyCode: 18, modifiers: 0, gesture: .doubleTapRightCommand),
                 behavior: .moveWindowToWorkspaceNumber)
         case .cycleUncategorized:
             Definition(title: "Cycle Uncategorized windows",

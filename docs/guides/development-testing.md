@@ -11,7 +11,7 @@ Option-Space opens the main window hub. It shows live windows only: Uncategorize
 | Command-Tab | Cycle windows in the active workspace; Shift reverses and releasing Command activates |
 | Option-Tab | Immediately switch to the next workspace in saved order, including Uncategorized; Shift reverses |
 | Right Command-1…9 / 0 | Switch directly to a named workspace / Uncategorized |
-| Right Command-Shift-1…9 / 0 | Move the focused window to a named workspace / Uncategorized |
+| Double-tap Right Command, release, then 1…9 / 0 | Move the focused window to a named workspace / Uncategorized |
 | Option-Space | Open the window hub |
 
 Standalone search and a separate Uncategorized-window cycle are optional commands, disabled by default. Settings → Shortcuts uses grouped shortcut recorder capsules with inline clear buttons and Restore Defaults. Existing custom bindings can differ from defaults; inspect the installed settings before testing.
@@ -98,7 +98,7 @@ Check the installed bundle:
 - Held Command-Tab, repeated Tab, reverse cycling, release, Escape, and immediate typing.
 - Option-Tab switches immediately through named groups and Uncategorized in saved order; reverse works.
 - Physical Right Command-number switches; Left Command-number reaches the foreground app with defaults. Test both Command keys separately.
-- Right Command-Shift-number moves only the focused window. Command-Shift-3/4/5 still reaches native screenshots.
+- Double-tap and release Right Command, then a bare number within 1.5 seconds moves only the focused window and briefly confirms “Moved to [workspace name]” without taking focus. Command-Shift-3/4/5 still reaches native screenshots.
 - Command-comma remains normal in other apps; inside the hub it opens embedded Settings.
 - A recorded shortcut applies immediately, survives restart, rejects conflicts, and can be disabled. Escape cancels recording.
 

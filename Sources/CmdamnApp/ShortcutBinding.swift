@@ -8,28 +8,34 @@ struct ShortcutBinding: Codable, Equatable, Sendable {
     var modifiers: UInt64
     var rightCommand: Bool = false
     var enabled: Bool = true
+    var rightOption: Bool = false
+    var gesture: Gesture?
+
+    enum Gesture: String, Codable, Sendable { case doubleTapRightCommand }
 
     static let modifierMask: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
     var flags: CGEventFlags { CGEventFlags(rawValue: modifiers) }
 
-    func matches(code: Int64, flags incoming: CGEventFlags, rightDown: Bool, leftDown: Bool, numbers: Bool = false, allowReverse: Bool = false) -> Bool {
-        guard enabled, numbers ? workspaceNumber(forKeyCode: code) != nil : code == keyCode else { return false }
+    func matches(code: Int64, flags incoming: CGEventFlags, rightDown: Bool, leftDown: Bool, numbers: Bool = false, allowReverse: Bool = false, rightOptionDown: Bool = false, leftOptionDown: Bool = false) -> Bool {
+        guard gesture == nil, enabled, numbers ? workspaceNumber(forKeyCode: code) != nil : code == keyCode else { return false }
         var actual = incoming.intersection(Self.modifierMask)
         if allowReverse { actual.remove(.maskShift) }
         guard actual == flags else { return false }
-        return !rightCommand || (rightDown && !leftDown)
+        return (!rightCommand || (rightDown && !leftDown))
+            && (!rightOption || (rightOptionDown && !leftOptionDown))
     }
 
-    func held(in incoming: CGEventFlags, rightDown: Bool) -> Bool {
+    func held(in incoming: CGEventFlags, rightDown: Bool, rightOptionDown: Bool = false) -> Bool {
         let heldFlags = flags.subtracting(.maskShift)
-        return !heldFlags.isEmpty && incoming.intersection(heldFlags) == heldFlags && (!rightCommand || rightDown)
+        return !heldFlags.isEmpty && incoming.intersection(heldFlags) == heldFlags && (!rightCommand || rightDown) && (!rightOption || rightOptionDown)
     }
 
     var title: String {
         guard enabled else { return "Disabled" }
+        if gesture == .doubleTapRightCommand { return "Double-tap Right Cmd, then 1–9 / 0" }
         var parts: [String] = []
         if flags.contains(.maskControl) { parts.append("Control") }
-        if flags.contains(.maskAlternate) { parts.append("Option") }
+        if flags.contains(.maskAlternate) { parts.append(rightOption ? "Right Option" : "Option") }
         if flags.contains(.maskShift) { parts.append("Shift") }
         if flags.contains(.maskCommand) { parts.append(rightCommand ? "Right Cmd" : "Cmd") }
         parts.append(Self.keyNames[keyCode] ?? "Key \(keyCode)")
@@ -39,9 +45,10 @@ struct ShortcutBinding: Codable, Equatable, Sendable {
     /// Compact display only; JSON and accessibility retain readable names.
     var symbolTitle: String {
         guard enabled else { return "Record Shortcut" }
+        if gesture == .doubleTapRightCommand { return "Right ⌘ ×2 → 0–9" }
         var result = ""
         if flags.contains(.maskControl) { result += "⌃" }
-        if flags.contains(.maskAlternate) { result += "⌥" }
+        if flags.contains(.maskAlternate) { result += rightOption ? "Right ⌥" : "⌥" }
         if flags.contains(.maskShift) { result += "⇧" }
         if flags.contains(.maskCommand) { result += rightCommand ? "Right ⌘" : "⌘" }
         let symbols: [Int64: String] = [36: "↩", 48: "⇥", 51: "⌫", 53: "⎋", 123: "←", 124: "→", 125: "↓", 126: "↑"]
@@ -59,8 +66,12 @@ struct ShortcutBinding: Codable, Equatable, Sendable {
 
     static func parse(_ text: String) -> ShortcutBinding? {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "disabled" { return ShortcutBinding(keyCode: 0, modifiers: 0, enabled: false) }
+        if text == "Double-tap Right Cmd, then 1–9 / 0" {
+            return ShortcutBinding(keyCode: 18, modifiers: 0, gesture: .doubleTapRightCommand)
+        }
         var flags: CGEventFlags = []
         var right = false
+        var rightAlt = false
         var code: Int64?
         for raw in text.components(separatedBy: "+") {
             let token = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -68,6 +79,7 @@ struct ShortcutBinding: Codable, Equatable, Sendable {
             case "cmd", "command", "⌘": flags.insert(.maskCommand)
             case "right cmd", "right command", "right ⌘": flags.insert(.maskCommand); right = true
             case "option", "alt", "⌥": flags.insert(.maskAlternate)
+            case "right option", "right alt", "right ⌥": flags.insert(.maskAlternate); rightAlt = true
             case "control", "ctrl", "⌃": flags.insert(.maskControl)
             case "shift", "⇧": flags.insert(.maskShift)
             default:
@@ -76,11 +88,28 @@ struct ShortcutBinding: Codable, Equatable, Sendable {
             }
         }
         guard let code, !flags.isEmpty else { return nil }
-        return ShortcutBinding(keyCode: code, modifiers: flags.rawValue, rightCommand: right)
+        return ShortcutBinding(keyCode: code, modifiers: flags.rawValue, rightCommand: right, rightOption: rightAlt)
     }
 }
 
 
 func workspaceNumber(forKeyCode code: Int64) -> Int? {
     [18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9, 29: 0][code]
+}
+
+// Older saved bindings predate side-specific Option support.
+extension ShortcutBinding {
+    private enum CodingKeys: String, CodingKey {
+        case keyCode, modifiers, rightCommand, enabled, rightOption, gesture
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        keyCode = try values.decode(Int64.self, forKey: .keyCode)
+        modifiers = try values.decode(UInt64.self, forKey: .modifiers)
+        rightCommand = try values.decodeIfPresent(Bool.self, forKey: .rightCommand) ?? false
+        enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        rightOption = try values.decodeIfPresent(Bool.self, forKey: .rightOption) ?? false
+        gesture = try values.decodeIfPresent(Gesture.self, forKey: .gesture)
+    }
 }

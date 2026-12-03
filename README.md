@@ -58,8 +58,12 @@ Workspaces are independent of macOS Spaces. Cmdamn groups existing windows; it d
 | `Option` + `Space` | Open the Windows overview |
 | `Option` + `Tab` | Cycle workspaces; Shift reverses |
 | Right `cmd` + `1–9` / `0` | Switch workspace / Uncategorized |
-| Right `cmd` + `Shift` + number | Move the focused window |
+| Double-tap Right `cmd`, release, then `1–9` / `0` | Move the focused window to a workspace / Uncategorized |
 | `cmd` + backtick | Cycle the current app’s windows |
+
+Tap Right Command twice quickly, release it, then press a number within 1.5 seconds. Escape, another key, or a mouse click cancels. You can also record this gesture by double-tapping Right Command in Shortcuts.
+
+Moving a focused window shows “Moved to [workspace name]” briefly without taking keyboard focus.
 
 Inside the overview: **↑/↓** select, **Tab** changes pane, **1–9** move the selected window, **0** unassigns, **cmd-Z** undoes the last move, **cmd-S** saves a layout, **Return** opens, and **Esc** closes. The previously focused window is selected when you open it. Numbers stay text while editing a name or searching.
 

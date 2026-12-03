@@ -121,16 +121,18 @@ struct PortableWorkspaceState: Codable {
 }
 
 struct PortableShortcutBinding: Codable {
-    enum Modifier: String, Codable { case command, rightCommand, option, control, shift }
+    enum Modifier: String, Codable { case command, rightCommand, option, rightOption, control, shift }
     let key: String
     let modifiers: [Modifier]
     let enabled: Bool
+    let gesture: ShortcutBinding.Gesture?
     init(_ binding: ShortcutBinding) throws {
         guard (0...127).contains(binding.keyCode) else { throw PreferencesConfigurationError.invalid("Unsupported shortcut key code \(binding.keyCode).") }
         self.key = ShortcutBinding.keyNames[binding.keyCode] ?? "Key \(binding.keyCode)"; enabled = binding.enabled
+        gesture = binding.gesture
         var modifiers: [Modifier] = []
         if binding.flags.contains(.maskCommand) { modifiers.append(binding.rightCommand ? .rightCommand : .command) }
-        if binding.flags.contains(.maskAlternate) { modifiers.append(.option) }
+        if binding.flags.contains(.maskAlternate) { modifiers.append(binding.rightOption ? .rightOption : .option) }
         if binding.flags.contains(.maskControl) { modifiers.append(.control) }
         if binding.flags.contains(.maskShift) { modifiers.append(.shift) }
         self.modifiers = modifiers
@@ -138,19 +140,20 @@ struct PortableShortcutBinding: Codable {
     func binding() throws -> ShortcutBinding {
         guard let code = ShortcutBinding.keyCode(forName: key),
               Set(modifiers.map(\.rawValue)).count == modifiers.count,
-              !(modifiers.contains(.command) && modifiers.contains(.rightCommand)) else {
+              !(modifiers.contains(.command) && modifiers.contains(.rightCommand)),
+              !(modifiers.contains(.option) && modifiers.contains(.rightOption)) else {
             throw PreferencesConfigurationError.invalid("Invalid shortcut key or duplicate modifiers for “\(key)”.")
         }
         var flags: CGEventFlags = []
         for modifier in modifiers {
             switch modifier {
             case .command, .rightCommand: flags.insert(.maskCommand)
-            case .option: flags.insert(.maskAlternate)
+            case .option, .rightOption: flags.insert(.maskAlternate)
             case .control: flags.insert(.maskControl)
             case .shift: flags.insert(.maskShift)
             }
         }
-        return ShortcutBinding(keyCode: code, modifiers: flags.rawValue, rightCommand: modifiers.contains(.rightCommand), enabled: enabled)
+        return ShortcutBinding(keyCode: code, modifiers: flags.rawValue, rightCommand: modifiers.contains(.rightCommand), enabled: enabled, rightOption: modifiers.contains(.rightOption), gesture: gesture)
     }
 }
 
