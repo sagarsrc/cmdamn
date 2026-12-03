@@ -15,7 +15,6 @@ final class WorkspaceFocusFollower: NSObject {
     /// Root controller suppresses following while its switchers/settings own UI.
     var shouldFollowFocus: () -> Bool = { true }
     var onFollow: ((WindowItem) -> Void)?
-    var onAdopt: ((WindowItem, VirtualWorkspace) -> Void)?
     private let store: WorkspaceStore
     private let provider: WindowProvider
     private var pollingTask: Task<Void, Never>?
@@ -123,14 +122,13 @@ final class WorkspaceFocusFollower: NSObject {
         let arrivals = adoption.newArrivals(in: windows)
         guard arrivals.contains(where: { $0.id == window.id }),
               let activeID = store.activeID,
-              let group = store.groups.first(where: { $0.id == activeID }) else { return false }
+              store.groups.contains(where: { $0.id == activeID }) else { return false }
         let adopted = arrivals.filter {
             $0.processIdentifier == window.processIdentifier
                 && store.owner(of: $0, excluding: nil, from: windows) == nil
         }
         guard !adopted.isEmpty else { return false }
         for candidate in adopted { store.move(candidate, to: activeID) }
-        onAdopt?(window, group)
         onFollow?(window)
         return true
     }

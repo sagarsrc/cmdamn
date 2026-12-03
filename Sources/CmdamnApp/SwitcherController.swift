@@ -51,9 +51,6 @@ final class SwitcherController {
             self.presentedWorkspace = choice
             self.preferredWindowIDs[choice] = window.id
         }
-        follower.onAdopt = { [weak self] window, group in
-            self?.assignmentFeedback.show("Added to \(group.name)", detail: "\(window.applicationName) · \(window.title)")
-        }
         return follower
     }()
     private lazy var preferencesFiles: PreferencesFileController = {
