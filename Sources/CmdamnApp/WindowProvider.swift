@@ -50,6 +50,7 @@ private final class WindowCatalog: @unchecked Sendable {
     private let sessionIdentifier = UUID().uuidString
     private var recency: [UInt32] = []
     private var timer: DispatchSourceTimer?
+    private let otherDesktops = OtherDesktopWindows()
 
     func start() {
         lock.lock()
@@ -146,12 +147,42 @@ private final class WindowCatalog: @unchecked Sendable {
             var rawWindows: CFTypeRef?
             let status = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &rawWindows)
             if diagnostics { print("AX \(application.localizedName ?? "App"): status \(status.rawValue)") }
-            guard status == .success, let windows = rawWindows as? [AXUIElement] else {
-                discovered.append(contentsOf: targets.filter { $0.pid == pid })
-                continue
-            }
+            // Some apps return noValue instead of an empty list when every
+            // window is on another desktop. Recovery must still run in that case.
+            var windows = rawWindows as? [AXUIElement] ?? []
             var focusedWindow: CFTypeRef?
             if pid == frontPID { AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedWindow) }
+            // AXWindows is a current-Space view in some apps. Preserve known
+            // elements across successful-but-partial reads, and use WindowServer's
+            // all-Space inventory to acquire windows not seen since launch.
+            let candidates = Set(descriptions.compactMap { info -> CGWindowID? in
+                guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                      (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                      let number = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                      otherDesktops.hasDesktop(number) != false else { return nil }
+                return number
+            })
+            for target in targets where target.pid == pid && !windows.contains(where: { CFEqual($0, target.element) }) {
+                var role: CFTypeRef?
+                let validity = AXUIElementCopyAttributeValue(target.element, kAXRoleAttribute as CFString, &role)
+                if validity == .cannotComplete {
+                    discovered.append(target)
+                } else if role as? String == kAXWindowRole as String {
+                    windows.append(target.element)
+                }
+            }
+            for key in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+                var value: CFTypeRef?
+                if AXUIElementCopyAttributeValue(appElement, key as CFString, &value) == .success,
+                   let value, CFGetTypeID(value) == AXUIElementGetTypeID() {
+                    let element = unsafeDowncast(value, to: AXUIElement.self)
+                    if !windows.contains(where: { CFEqual($0, element) }) { windows.append(element) }
+                }
+            }
+            let knownNumbers = Set(windows.compactMap { otherDesktops.number(for: $0) })
+            let recovered = otherDesktops.recover(pid: pid, missing: candidates.subtracting(knownNumbers), budget: diagnostics ? 0.25 : 0.05)
+            windows.append(contentsOf: recovered)
+            if diagnostics { print("  published/cached AX: \(windows.count - recovered.count), CG candidates: \(candidates.count), recovered: \(recovered.count)") }
             for element in windows {
                 AXUIElementSetMessagingTimeout(element, 0.15)
                 let role = string(kAXRoleAttribute, element)
@@ -183,6 +214,7 @@ private final class WindowCatalog: @unchecked Sendable {
         discovered = discovered.filter { seenTargetIDs.insert($0.id).inserted }
         targets = discovered
         let runningPIDs = Set(applications.map(\.processIdentifier))
+        otherDesktops.prune(runningPIDs: runningPIDs)
         knownWindowIDs = knownWindowIDs.filter { runningPIDs.contains($0.key.pid) }
         recency.removeAll { id in !discovered.contains(where: { $0.id == id }) }
         if let focusedID { recordFocus(focusedID) }
@@ -211,8 +243,9 @@ private final class WindowCatalog: @unchecked Sendable {
         guard AXUIElementCopyAttributeValue(element, key as CFString, &raw) == .success else { return "" }
         return raw as? String ?? ""
     }
-    /// Public AX/CG APIs share no universal ID; accept only unambiguous bounds/title matches.
+    /// Prefer the native AX identity; the public fallback accepts only unambiguous bounds/title matches.
     private func cgNumber(pid: pid_t, element: AXUIElement, title: String, descriptions: [[String: Any]]) -> CGWindowID? {
+        if let number = otherDesktops.number(for: element) { return number }
         var position: CFTypeRef?
         var size: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position) == .success,

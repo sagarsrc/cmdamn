@@ -21,7 +21,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NativeTheme.applyAppearance()
         NSApp.applicationIconImage = CmdamnBrand.image
         if CommandLine.arguments.contains("--diagnose-windows") {
-            print("Discovered \(WindowProvider().currentWindows().count) windows")
+            let windows = WindowProvider().currentWindows()
+            let locations = WindowLocation.labels(for: windows)
+            let store = WorkspaceStore(observeChanges: false)
+            print("Discovered \(windows.count) windows")
+            for window in windows {
+                let workspace = store.groups.first { group in
+                    store.windows(in: group.id, from: windows).contains { $0.id == window.id }
+                }?.name ?? "Uncategorized"
+                print("\(window.applicationName) [\(window.windowNumber.map(String.init) ?? "unknown")] workspace=\(workspace), \(locations[window.id]?.detail ?? "location unavailable")")
+            }
             NSApp.terminate(nil)
             return
         }

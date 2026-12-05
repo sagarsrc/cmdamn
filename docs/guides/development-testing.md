@@ -118,6 +118,8 @@ Use approved disposable fixtures for assignment tests. Do not move real user win
 
 Native desktop labels use dynamically loaded, read-only SkyLight queries (`SLSCopyManagedDisplaySpaces` and `SLSCopySpacesForWindows`). Missing symbols or unknown space IDs omit the desktop label; public CG window bounds still provide display labels. Full-screen spaces do not consume desktop numbers. Location metadata is refreshed when the compact switcher opens or changes scope and never changes workspace membership.
 
+Window discovery also reads the app's focused/main window and retains valid cached AX windows when `AXWindows` omits other Spaces. Missing managed WindowServer windows are resolved through a bounded, resumable remote AX token search on the catalog queue. Only root AXWindow elements qualify; background surfaces without a desktop are excluded from recovery. Verify a cold launch on Desktop 3 includes an assigned Paseo window on Desktop 4, and that switching to Desktop 4 keeps the Desktop 3 windows. Close a disposable window and confirm it disappears. `Cmdamn --diagnose-windows` reports discovery/recovery counts and each live window's native ID, workspace, and desktop/monitor without activating windows.
+
 ## Settings acceptance
 
 Windows is the only workspace inventory. Click each named group’s name to rename inline (Return saves, Escape cancels); its gear opens optional project/app settings and Delete. No dropdowns are used for these actions. General contains workspace reset and recovery. Settings contains Shortcuts, Saved layouts, and General.
