@@ -94,6 +94,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
     var hoverSelectionEnabled = true
     var contextTitle = "All windows"
     var workspaceLabels: [UInt32: String] = [:]
+    var locationLabels: [UInt32: WindowLocation.Label] = [:]
 
     override func loadView() {
         effectView.wantsLayer = true
@@ -117,8 +118,8 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         emptyLabel.font = NativeTheme.font(ofSize: 15)
         emptyLabel.alignment = .center
 
-        heading.font = NativeTheme.font(ofSize: 12, weight: .medium)
-        heading.textColor = .secondaryLabelColor
+        heading.font = NativeTheme.font(ofSize: 13, weight: .semibold)
+        heading.textColor = .labelColor
         footer.orientation = .horizontal
         footer.alignment = .centerY
         footer.spacing = 14
@@ -313,7 +314,21 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         title.textColor = .secondaryLabelColor
         title.lineBreakMode = .byTruncatingTail
 
-        let labels = NSStackView(views: [app, title])
+        let nameLine = NSStackView(views: [app])
+        nameLine.orientation = .horizontal
+        nameLine.alignment = .firstBaseline
+        nameLine.spacing = 8
+        if isExternal || contextTitle == "All windows" || contextTitle == "Current app" {
+            let workspace = NSTextField(labelWithString: workspaceLabels[item.id] ?? "Uncategorized")
+            workspace.font = NativeTheme.font(ofSize: 11, weight: .medium)
+            workspace.textColor = .secondaryLabelColor
+            workspace.lineBreakMode = .byTruncatingTail
+            workspace.toolTip = workspace.stringValue
+            workspace.setAccessibilityLabel("Workspace: \(workspace.stringValue)")
+            workspace.widthAnchor.constraint(lessThanOrEqualToConstant: 100).isActive = true
+            nameLine.addArrangedSubview(workspace)
+        }
+        let labels = NSStackView(views: [nameLine, title])
         labels.orientation = .vertical
         labels.alignment = .leading
         labels.spacing = 2
@@ -321,17 +336,8 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         var parts: [NSView] = [icon, labels]
         labels.setContentHuggingPriority(.defaultLow, for: .horizontal)
         labels.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        if isExternal {
-            let workspace = NSTextField(labelWithString: workspaceLabels[item.id] ?? "Uncategorized")
-            workspace.font = NativeTheme.font(ofSize: 11, weight: .medium)
-            workspace.textColor = .secondaryLabelColor
-            workspace.lineBreakMode = .byTruncatingTail
-            workspace.toolTip = workspace.stringValue
-            workspace.widthAnchor.constraint(lessThanOrEqualToConstant: 116).isActive = true
-            workspace.setContentHuggingPriority(.required, for: .horizontal)
-            workspace.setAccessibilityLabel("Workspace: \(workspace.stringValue)")
-            parts.append(workspace)
-        }
+        // Reserve one consistent column in every row, including unknown locations.
+        parts.append(makeLocationColumn(locationLabels[item.id]))
         let content = NSStackView(views: parts)
         content.distribution = .fill
         content.orientation = .horizontal
@@ -351,6 +357,34 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
             labels.widthAnchor.constraint(lessThanOrEqualToConstant: 414),
         ])
         return row
+    }
+
+    private func makeLocationColumn(_ location: WindowLocation.Label?) -> NSView {
+        let column = NSView()
+        column.translatesAutoresizingMaskIntoConstraints = false
+        column.toolTip = location?.detail
+        let desktop = NSTextField(labelWithString: location?.desktop ?? "")
+        desktop.font = NativeTheme.font(ofSize: 11, weight: .medium)
+        desktop.textColor = .labelColor
+        let monitor = NSTextField(labelWithString: location?.monitor ?? "")
+        monitor.font = NativeTheme.font(ofSize: 10)
+        monitor.textColor = .secondaryLabelColor
+        for label in [desktop, monitor] {
+            label.lineBreakMode = .byTruncatingTail
+            label.translatesAutoresizingMaskIntoConstraints = false
+            column.addSubview(label)
+            label.leadingAnchor.constraint(equalTo: column.leadingAnchor).isActive = true
+            label.trailingAnchor.constraint(equalTo: column.trailingAnchor).isActive = true
+        }
+        desktop.setAccessibilityLabel(location?.desktop ?? "")
+        monitor.setAccessibilityLabel(location?.displayName.map { "\(location?.isExternal == true ? "External monitor" : "Built-in display"): \($0)" } ?? "")
+        NSLayoutConstraint.activate([
+            column.widthAnchor.constraint(equalToConstant: 128),
+            column.heightAnchor.constraint(equalToConstant: 30),
+            desktop.topAnchor.constraint(equalTo: column.topAnchor),
+            monitor.topAnchor.constraint(equalTo: desktop.bottomAnchor, constant: 2),
+        ])
+        return column
     }
 
     private func makeExternalHeading() -> NSView {

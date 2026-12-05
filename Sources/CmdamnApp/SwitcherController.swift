@@ -372,7 +372,7 @@ final class SwitcherController {
 
     private func updateWorkspaceLabels() {
         viewController.workspaceLabels = [:]
-        guard !outsideSearchCandidates().isEmpty else { return }
+        viewController.locationLabels = WindowLocation.labels(for: sourceWindows)
         for group in workspaces.groups {
             for window in workspaces.windows(in: group.id, from: sourceWindows) {
                 viewController.workspaceLabels[window.id] = group.name

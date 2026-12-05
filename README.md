@@ -47,6 +47,8 @@ It downloads the versioned ZIP, checks its SHA-256, verifies the app’s local c
 
 Workspaces are independent of macOS Spaces. Cmdamn groups existing windows; it does not replace Mission Control, move native desktops or launch a full saved session.
 
+Command-Tab keeps the active virtual workspace’s windows together across native desktops and monitors. A fixed-width location column shows the desktop number when available and identifies external displays by name.
+
 ## Default shortcuts
 
 | Shortcut | Action |

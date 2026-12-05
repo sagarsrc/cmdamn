@@ -114,6 +114,9 @@ Use approved disposable fixtures for assignment tests. Do not move real user win
 - Test Command-S save, Settings navigation, and Escape back to windows. Opening Command-Tab or another switching surface must not leave overlapping panels.
 - In compact Command-Tab search, active-workspace matches come first. Matching windows outside the workspace appear under **Other workspaces**, labeled with their actual workspace or Uncategorized. Verify external results remain reachable beyond seven visible rows, local priority, no-local-match cases, clearing the query, and activation without assignment changes.
 - Rest the pointer over compact-switcher rows before invoking it. Keyboard selection must remain stable until deliberate pointer movement; verify the hover preference both ways.
+- Keep windows in one virtual workspace on different native desktops and displays. Command-Tab must retain its virtual workspace scope and show a fixed-width location column with the desktop number above the monitor name. Check an external display by name, a window spanning displays (largest intersection wins), full-screen windows, and windows assigned to multiple desktops. Verify long labels expose their full text in a tooltip and remain readable in Light and Dark appearances.
+
+Native desktop labels use dynamically loaded, read-only SkyLight queries (`SLSCopyManagedDisplaySpaces` and `SLSCopySpacesForWindows`). Missing symbols or unknown space IDs omit the desktop label; public CG window bounds still provide display labels. Full-screen spaces do not consume desktop numbers. Location metadata is refreshed when the compact switcher opens or changes scope and never changes workspace membership.
 
 ## Settings acceptance
 

@@ -94,6 +94,7 @@ enum WorkspaceCLI {
         ShortcutPreferences.runChecks()
         GlobalShortcutMonitor.runRoutingChecks()
         OverviewKeyboardState.runChecks()
+        WindowLocation.runChecks()
         checkEmptyUncategorizedFallback()
         precondition(workspaceNumber(forKeyCode: 18) == 1 &&
                      workspaceNumber(forKeyCode: 25) == 9 &&
