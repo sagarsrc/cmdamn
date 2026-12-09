@@ -457,12 +457,12 @@ final class WorkspaceStore: NSObject {
     private func excludes(_ saved: WorkspaceMember, window: WindowItem) -> Bool {
         let live = identity(window)
         guard saved.bundleID == live.bundleID else { return false }
+        if let session = saved.sessionIdentifier, session == live.sessionIdentifier {
+            return saved.runtimeID == live.runtimeID && saved.processIdentifier == live.processIdentifier
+        }
         if let savedNumber = saved.windowNumber, let liveNumber = live.windowNumber,
            saved.processIdentifier == live.processIdentifier {
             return savedNumber == liveNumber
-        }
-        if let session = saved.sessionIdentifier, session == live.sessionIdentifier {
-            return saved.runtimeID == live.runtimeID && saved.processIdentifier == live.processIdentifier
         }
         // Negative intent survives an ambiguous restart: hold matching titles
         // out of an app rule until the user explicitly assigns them again.
@@ -472,12 +472,14 @@ final class WorkspaceStore: NSObject {
     private func matches(_ saved: WorkspaceMember, window: WindowItem, from windows: [WindowItem]) -> Bool {
         let live = identity(window)
         guard saved.bundleID == live.bundleID else { return false }
+        // Runtime IDs are stable and never reused within one catalog session.
+        // A geometry-derived native number may be corrected when siblings close.
+        if let session = saved.sessionIdentifier, session == live.sessionIdentifier {
+            return saved.runtimeID == live.runtimeID && saved.processIdentifier == live.processIdentifier
+        }
         if let savedNumber = saved.windowNumber, let liveNumber = live.windowNumber,
            saved.processIdentifier == live.processIdentifier {
             return savedNumber == liveNumber
-        }
-        if let session = saved.sessionIdentifier, session == live.sessionIdentifier {
-            return saved.runtimeID == live.runtimeID && saved.processIdentifier == live.processIdentifier
         }
         guard saved.title == live.title else { return false }
         let liveMatches = windows.filter {
@@ -498,13 +500,13 @@ final class WorkspaceStore: NSObject {
         for member in members {
             let duplicate = result.contains { existing in
                 guard existing.bundleID == member.bundleID else { return false }
-                if let number = member.windowNumber, let existingNumber = existing.windowNumber,
-                   let pid = member.processIdentifier, existing.processIdentifier == pid {
-                    return number == existingNumber
-                }
                 if let session = member.sessionIdentifier, existing.sessionIdentifier == session,
                    let runtimeID = member.runtimeID, let pid = member.processIdentifier {
                     return existing.runtimeID == runtimeID && existing.processIdentifier == pid
+                }
+                if let number = member.windowNumber, let existingNumber = existing.windowNumber,
+                   let pid = member.processIdentifier, existing.processIdentifier == pid {
+                    return number == existingNumber
                 }
                 return existing == member
             }
@@ -537,12 +539,12 @@ final class WorkspaceStore: NSObject {
     }
 
     private func sameWindow(_ left: WorkspaceMember, _ right: WorkspaceMember) -> Bool {
+        if let session = left.sessionIdentifier, session == right.sessionIdentifier {
+            return left.bundleID == right.bundleID && left.runtimeID == right.runtimeID && left.processIdentifier == right.processIdentifier
+        }
         if left.bundleID == right.bundleID, let leftNumber = left.windowNumber, let rightNumber = right.windowNumber,
            left.processIdentifier == right.processIdentifier {
             return leftNumber == rightNumber
-        }
-        if let session = left.sessionIdentifier, session == right.sessionIdentifier {
-            return left.bundleID == right.bundleID && left.runtimeID == right.runtimeID && left.processIdentifier == right.processIdentifier
         }
         return left.bundleID == right.bundleID && left.title == right.title
     }

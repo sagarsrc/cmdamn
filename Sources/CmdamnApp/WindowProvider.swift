@@ -190,9 +190,11 @@ private final class WindowCatalog: @unchecked Sendable {
                 guard role == kAXWindowRole as String,
                       subrole.isEmpty || subrole == kAXStandardWindowSubrole as String || subrole == kAXDialogSubrole as String else { continue }
                 let title = string(kAXTitleAttribute, element).trimmingCharacters(in: .whitespacesAndNewlines)
-                let discoveredNumber = cgNumber(pid: pid, element: element, title: title, descriptions: descriptions)
-                let existing = targets.first {
-                    $0.pid == pid && (CFEqual($0.element, element) || (discoveredNumber != nil && $0.number == discoveredNumber))
+                let existingElement = targets.first { $0.pid == pid && CFEqual($0.element, element) }
+                let discoveredNumber = cgNumber(pid: pid, element: element, title: title,
+                    knownNumber: existingElement?.number, descriptions: descriptions)
+                let existing = existingElement ?? targets.first {
+                    $0.pid == pid && discoveredNumber != nil && $0.number == discoveredNumber
                 }
                 // A transient CG ambiguity must not erase a previously proven
                 // native identity while the same AX window is still present.
@@ -244,8 +246,11 @@ private final class WindowCatalog: @unchecked Sendable {
         return raw as? String ?? ""
     }
     /// Prefer the native AX identity; the public fallback accepts only unambiguous bounds/title matches.
-    private func cgNumber(pid: pid_t, element: AXUIElement, title: String, descriptions: [[String: Any]]) -> CGWindowID? {
+    private func cgNumber(pid: pid_t, element: AXUIElement, title: String, knownNumber: CGWindowID?, descriptions: [[String: Any]]) -> CGWindowID? {
         if let number = otherDesktops.number(for: element) { return number }
+        // Closing an overlapping sibling changes which bounds/title match is
+        // unique. Keep the same AX element's known number before guessing again.
+        if let knownNumber { return knownNumber }
         var position: CFTypeRef?
         var size: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position) == .success,

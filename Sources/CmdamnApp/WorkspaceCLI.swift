@@ -96,6 +96,7 @@ enum WorkspaceCLI {
         OverviewKeyboardState.runChecks()
         WindowLocation.runChecks()
         checkEmptyUncategorizedFallback()
+        checkMembershipAfterUncategorizedClose()
         precondition(workspaceNumber(forKeyCode: 18) == 1 &&
                      workspaceNumber(forKeyCode: 25) == 9 &&
                      workspaceNumber(forKeyCode: 29) == 0,
@@ -603,6 +604,44 @@ enum WorkspaceCLI {
         precondition(store.fallbackFromEmptyUncategorized(from: [firstWindow]) == nil && store.activeID == recent, "A named workspace must retain its scope even when empty")
         store.activateUncategorized()
         precondition(store.fallbackFromEmptyUncategorized(from: [firstWindow]) == first, "Closed windows must be skipped when finding the last live workspace")
+    }
+
+    private static func checkMembershipAfterUncategorizedClose() {
+        let suite = "com.sagarsarkale.cmdamn.check.uncategorized-close.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults, observeChanges: false)
+        let first = store.create(name: "First")!
+        let second = store.create(name: "Second")!
+        let session = "uncategorized-close"
+        func window(_ id: UInt32, number: UInt32?, title: String = "Untitled") -> WindowItem {
+            WindowItem(id: id, processIdentifier: -107, applicationName: "Overlapping editor", title: title,
+                lastSeenOrder: Int(id), sessionIdentifier: session, windowNumber: number)
+        }
+        let assigned = window(1, number: 601)
+        let ruleOwned = window(2, number: 602)
+        let unassigned = window(3, number: 603)
+        store.assignApp(bundleID: assigned.applicationName, to: second)
+        store.move(assigned, to: first)
+        store.move(unassigned, to: nil)
+        store.activateUncategorized()
+        let initial = [assigned, ruleOwned, unassigned]
+        precondition(store.uncategorizedWindows(from: initial).map(\.id) == [3], "Only the unassigned window must start in Uncategorized")
+
+        // Closing an overlapping window can change a geometry-derived native
+        // number. The catalog's session/runtime identity still proves survival.
+        let survivor = window(1, number: 604, title: "Saved document")
+        let remaining = [survivor, ruleOwned]
+        precondition(store.windows(in: first, from: remaining).map(\.id) == [1], "Closing the last Uncategorized window must preserve surviving named membership despite a corrected native number")
+        precondition(store.windows(in: second, from: remaining).map(\.id) == [2], "A corrected native number must not erase the survivor's app-rule opt-out")
+        precondition(store.uncategorizedWindows(from: remaining).isEmpty, "Assigned survivors must not fall into Uncategorized")
+        store.reconcileWindowBindings(remaining)
+        precondition(store.fallbackFromEmptyUncategorized(from: remaining) == first, "Empty Uncategorized must recover the recent named workspace without moving its windows")
+        let restored = WorkspaceStore(defaults: defaults, observeChanges: false)
+        precondition(restored.windows(in: first, from: remaining).map(\.id) == [1] && restored.windows(in: second, from: remaining).map(\.id) == [2], "Assignments and app-rule exclusions must survive reconciliation and reload after closing Uncategorized")
+        let replacement = window(4, number: 604)
+        precondition(restored.windows(in: first, from: [replacement]).isEmpty, "A different runtime window must not inherit the closed survivor's assignment")
+        precondition(restored.move(survivor, to: second) && restored.groups.first { $0.id == first }!.members.isEmpty, "A later explicit move must remove the original assignment after native-number correction")
     }
 
     private static func checkFollowingExternalWindowFocus() {
