@@ -65,7 +65,7 @@ Command-Tab keeps the active virtual workspace’s windows together across nativ
 
 Tap Right Command twice quickly, release it, then press a number within 1.5 seconds. Escape, another key, or a mouse click cancels. You can also record this gesture by double-tapping Right Command in Shortcuts.
 
-Moving a focused window shows “Moved to [workspace name]” briefly without taking keyboard focus.
+Moving a focused window shows “Moved [app name] to [workspace name]” with the destination workspace highlighted, briefly and without taking keyboard focus.
 
 Inside the overview: **↑/↓** select, **Tab** changes pane, **1–9** move the selected window, **0** unassigns, **cmd-Z** undoes the last move, **cmd-S** saves a layout, **Return** opens, and **Esc** closes. The previously focused window is selected when you open it. Numbers stay text while editing a name or searching.
 

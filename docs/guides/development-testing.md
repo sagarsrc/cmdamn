@@ -98,7 +98,7 @@ Check the installed bundle:
 - Held Command-Tab, repeated Tab, reverse cycling, release, Escape, and immediate typing.
 - Option-Tab switches immediately through named groups and Uncategorized in saved order; reverse works.
 - Physical Right Command-number switches; Left Command-number reaches the foreground app with defaults. Test both Command keys separately.
-- Double-tap and release Right Command, then a bare number within 1.5 seconds moves only the focused window and briefly confirms “Moved to [workspace name]” without taking focus. Command-Shift-3/4/5 still reaches native screenshots.
+- Double-tap and release Right Command, then a bare number within 1.5 seconds moves only the focused window and briefly confirms “Moved [app name] to [workspace name]” with the destination in a highlighted badge, without taking focus. Command-Shift-3/4/5 still reaches native screenshots.
 - Command-comma remains normal in other apps; inside the hub it opens embedded Settings.
 - A recorded shortcut applies immediately, survives restart, rejects conflicts, and can be disabled. Escape cancels recording.
 
