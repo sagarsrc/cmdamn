@@ -10,7 +10,7 @@ struct WorkspaceMember: Codable, Equatable {
     var windowNumber: UInt32? = nil
 }
 
-struct VirtualWorkspace: Identifiable, Codable {
+struct VirtualWorkspace: Identifiable, Codable, Equatable {
     var id = UUID()
     var name: String
     var members: [WorkspaceMember] = []
@@ -373,11 +373,8 @@ final class WorkspaceStore: NSObject {
     }
 
     func uncategorizedWindows(from windows: [WindowItem]) -> [WindowItem] {
-        windows.filter { window in
-            !groups.contains { group in
-                self.windows(in: group.id, from: windows).contains(where: { $0.id == window.id })
-            }
-        }
+        let assigned = Set(groups.flatMap { self.windows(in: $0.id, from: windows).map(\.id) })
+        return windows.filter { !assigned.contains($0.id) }
     }
 
     @discardableResult

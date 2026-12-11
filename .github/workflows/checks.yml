@@ -15,3 +15,5 @@ jobs:
       - run: swift run cmdamn-core-check
       - run: swift run cmdamn workspace self-check
       - run: sh -n scripts/build-local-app.sh scripts/build-release.sh scripts/install.sh
+      - run: bash -n scripts/release.sh
+      - run: ./scripts/release.sh --dry-run

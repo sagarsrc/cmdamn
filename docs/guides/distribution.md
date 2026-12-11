@@ -10,12 +10,20 @@ The preview is not notarized and will not pass a normal Developer ID Gatekeeper 
 
 ## Publishing
 
-1. Update the default version in `scripts/install.sh`, website links, README links and release notes together.
-2. Run the checks and `scripts/build-release.sh <tag> --preview`.
-3. Inspect and mount the DMG read-only; verify the bundle signature and architecture slices. Do not install a second copy over a running development app.
-4. Commit using `add:`, `fix:` or `docs:` subjects, push main, then push an annotated `vX.Y.Z-preview.N` tag.
-5. The release workflow rebuilds and publishes DMG, ZIP, installer and checksums as a GitHub prerelease. The Pages workflow deploys `website/` from main. Versioned links work for prereleases; `/releases/latest/download/` excludes them, so do not use it for preview assets.
-6. Verify the public site and a downloaded binary's checksum before sharing.
+Commit source changes on `main`, then run:
+
+```sh
+./scripts/release.sh --dry-run
+./scripts/release.sh --install
+```
+
+The first command is an offline preview. The second picks the next preview number, checks GitHub write access and remote history, updates version links, runs the core/app checks, builds a universal preview, mounts its DMG read-only, checks signing/architectures/checksums, and reinstalls the local app. It then commits only the release version files, pushes `main` and an annotated tag, waits for the release and Pages workflows, and downloads the public assets to check their hashes and the download page. Omit `--install` to leave the running app alone; provide an explicit preview tag as the first argument when needed.
+
+The script requires a clean working tree and never overwrites an existing tag or release. It generates notes from commit subjects unless `RELEASE_NOTES.md` already contains a `## New in <new tag>` section. To supply curated notes, commit that section with your source changes before publishing. If interrupted after the tag is pushed, run `./scripts/release.sh --resume <tag>` to wait and verify without rebuilding or retagging.
+
+Credentials are scoped to the script process. It uses an existing `GH_TOKEN`, or the repository owner's saved `gh` account when available; `CMDAMN_GH_ACCOUNT` selects another saved account. The active account and stored Git credential helpers are unchanged. `CMDAMN_DOWNLOAD_PAGE` can override the GitHub Pages URL for a custom domain.
+
+The tag workflow rebuilds and publishes DMG, ZIP, installer and checksums as a GitHub prerelease. Pages deploys `website/` from `main`. Versioned links work for prereleases; `/releases/latest/download/` excludes them, so do not use it for preview assets.
 
 The initial release may be uploaded from the locally verified build instead of retriggering the tag workflow. Do not overwrite an existing public release's assets; issue a new preview tag.
 

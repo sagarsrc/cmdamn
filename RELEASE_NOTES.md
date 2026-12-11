@@ -1,12 +1,13 @@
 A free, native macOS window switcher for people who want a window, not another lap around their apps.
 
-## New in v0.1.0-preview.3
+## New in v0.1.0-preview.4
 
-- Clearer move confirmations: “Moved [app] to [workspace]”, with a highlighted workspace badge, aligned columns and more breathing room.
-- Double-tap Right Command, release, then press a number to move the focused window to a workspace.
-- Better window discovery across native desktops, with aligned desktop and monitor details in the switcher.
-- Preserve workspace membership when sibling windows close; automatically adopt newly opened windows into the active workspace.
-- Updated download-page walkthrough.
+- One Command-Tab switcher for windows and workspaces: Tab/Shift-Tab cycles windows, Left/Right previews workspaces, Up/Down selects a window, and typing searches. Release Command to open; Escape cancels. The old default Option-Tab binding is disabled, with custom shortcuts preserved.
+- A compact, fixed-size panel keeps workspace tabs and the footer anchored across sparse, empty and filtered workspaces. Long VS Code paths truncate within the panel and remain available in tooltips.
+- Faster workspace browsing with cached membership, previews, rows, icons and tabs. Desktop/monitor metadata is cached and deferred past quick taps.
+- Window activation and focus reads no longer wait behind discovery. Workspace activation raises its windows as one batch and activates the preferred application once.
+- Fixed rapid Command-Tab release races and stale recency updates. Focus notifications update ordering sooner; older discovery results cannot overwrite a newer activation.
+- One-command releases: `./scripts/release.sh --install` builds, checks, installs, publishes and verifies the next preview. Includes offline dry runs and resumable release verification.
 
 ## Install
 

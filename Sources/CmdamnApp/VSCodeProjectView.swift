@@ -35,10 +35,15 @@ final class VSCodeProjectView: NativeSurfaceStackView {
         let title = NSTextField(labelWithString: project.map { "VS Code · \($0.displayName)" } ?? "VS Code project")
         title.font = NativeTheme.font(ofSize: 14, weight: .medium)
         title.lineBreakMode = .byTruncatingTail
+        title.maximumNumberOfLines = 1
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        title.toolTip = title.stringValue
         let summary = NSTextField(labelWithString: project?.locationSummary ?? "Choose a folder to open for this workspace.")
         summary.font = NativeTheme.font(ofSize: 13)
         summary.textColor = .secondaryLabelColor
-        summary.lineBreakMode = .byTruncatingTail
+        summary.lineBreakMode = .byTruncatingMiddle
+        summary.maximumNumberOfLines = 1
+        summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         summary.toolTip = project?.locationSummary
         let text = NSStackView(views: [title, summary])
         text.orientation = .vertical

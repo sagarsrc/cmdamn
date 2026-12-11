@@ -23,14 +23,21 @@ final class WindowProvider: @unchecked Sendable {
     }
     func windowNumber(for window: WindowItem) -> CGWindowID? { Self.catalog.number(for: window.id) }
     @MainActor func activate(_ window: WindowItem) {
-        NSRunningApplication(processIdentifier: window.processIdentifier)?.unhide()
-        NSRunningApplication(processIdentifier: window.processIdentifier)?.activate()
-        Self.catalog.activate(window)
+        activateWorkspace([window])
+    }
+    @MainActor func activateWorkspace(_ windows: [WindowItem]) {
+        guard let preferred = windows.last else { return }
+        var seen: Set<pid_t> = []
+        for window in windows where seen.insert(window.processIdentifier).inserted {
+            NSRunningApplication(processIdentifier: window.processIdentifier)?.unhide()
+        }
+        NSRunningApplication(processIdentifier: preferred.processIdentifier)?.activate()
+        Self.catalog.activate(windows)
     }
 }
 
 private final class WindowCatalog: @unchecked Sendable {
-    private struct Target {
+    private struct Target: @unchecked Sendable {
         let id: UInt32
         let pid: pid_t
         let element: AXUIElement
@@ -38,7 +45,13 @@ private final class WindowCatalog: @unchecked Sendable {
         let number: CGWindowID?
     }
     private let queue = DispatchQueue(label: "com.sagarsarkale.cmdamn.window-catalog", qos: .userInitiated)
+    private let activationQueue = DispatchQueue(label: "com.sagarsarkale.cmdamn.activation", qos: .userInteractive)
+    private let focusQueue = DispatchQueue(label: "com.sagarsarkale.cmdamn.focus", qos: .userInitiated)
     private let lock = NSLock()
+    // Shared snapshots and recency are protected by lock. No AX call holds it.
+    private var activationTargets: [UInt32: Target] = [:]
+    private var activationRevision: UInt64 = 0
+    private var recency = WindowRecency()
     private var cache: [WindowItem] = []
     private var numbers: [UInt32: CGWindowID] = [:]
     private var started = false
@@ -48,8 +61,8 @@ private final class WindowCatalog: @unchecked Sendable {
     private struct NativeIdentity: Hashable { let pid: pid_t; let number: CGWindowID }
     private var knownWindowIDs: [NativeIdentity: UInt32] = [:]
     private let sessionIdentifier = UUID().uuidString
-    private var recency: [UInt32] = []
     private var timer: DispatchSourceTimer?
+    private var focusObservers: [pid_t: AXObserver] = [:]
     private let otherDesktops = OtherDesktopWindows()
 
     func start() {
@@ -74,7 +87,11 @@ private final class WindowCatalog: @unchecked Sendable {
         return snapshot()
     }
     func focusedWindow(pid: pid_t, excludingTransientWindows: Bool, completion: @escaping @MainActor @Sendable (WindowItem?) -> Void) {
-        queue.async { [self] in
+        focusQueue.async { [self] in
+            lock.lock()
+            let revision = recency.revision
+            let known = Array(activationTargets.values)
+            lock.unlock()
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.15)
             var focused: CFTypeRef?
@@ -90,48 +107,71 @@ private final class WindowCatalog: @unchecked Sendable {
                 permitsFocus = string(kAXRoleAttribute, element) == kAXWindowRole as String
                     && (subrole.isEmpty || subrole == kAXStandardWindowSubrole as String)
             } else { permitsFocus = true }
-            let item = status == .success && permitsFocus ? targets.first(where: { target in
+            let item = status == .success && permitsFocus ? known.first(where: { target in
                 guard target.pid == pid, let focused else { return false }
                 return CFEqual(target.element, focused)
             })?.item : nil
+            if let item, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                lock.lock()
+                recency.observed(item.id, since: revision, at: ProcessInfo.processInfo.systemUptime)
+                cache = recency.ordered(cache)
+                lock.unlock()
+            }
             Task { @MainActor in completion(item) }
         }
     }
-    func activate(_ window: WindowItem) {
-        promoteCachedWindow(window.id)
-        queue.async { [self] in
-            // Never guess by title: duplicate titles are separate AX elements.
-            guard let target = targets.first(where: { $0.id == window.id && $0.pid == window.processIdentifier }) else { return }
-            // Update queue-owned recency before potentially slow AX calls so the
-            // next rapid switch uses the newly focused window as the MRU head.
-            recordFocus(target.id)
-            AXUIElementSetAttributeValue(target.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
-            AXUIElementPerformAction(target.element, kAXRaiseAction as CFString)
-            AXUIElementSetAttributeValue(target.element, kAXMainAttribute as CFString, kCFBooleanTrue)
-            AXUIElementSetAttributeValue(target.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    func activate(_ windows: [WindowItem]) {
+        lock.lock()
+        let requested = windows.compactMap { window -> Target? in
+            guard let target = activationTargets[window.id], target.pid == window.processIdentifier,
+                  target.item.sessionIdentifier == window.sessionIdentifier else { return nil }
+            return target
+        }
+        guard let preferred = requested.last, preferred.id == windows.last?.id else { lock.unlock(); return }
+        activationRevision &+= 1
+        let token = activationRevision
+        recency.requested(preferred.id, at: ProcessInfo.processInfo.systemUptime)
+        cache = recency.ordered(cache)
+        let revision = recency.revision
+        lock.unlock()
+        // Discovery and remote-desktop recovery can be slow. Focus never queues behind them.
+        activationQueue.async { [self] in
+            for target in requested {
+                guard isCurrentActivation(token) else { return }
+                AXUIElementSetMessagingTimeout(target.element, 0.05)
+                if AXUIElementSetAttributeValue(target.element, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .cannotComplete { continue }
+                guard isCurrentActivation(token) else { return }
+                if AXUIElementPerformAction(target.element, kAXRaiseAction as CFString) == .cannotComplete { continue }
+                if target.id == preferred.id {
+                    guard isCurrentActivation(token) else { return }
+                    AXUIElementSetAttributeValue(target.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+                    guard isCurrentActivation(token) else { return }
+                    AXUIElementSetAttributeValue(target.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                    let app = AXUIElementCreateApplication(target.pid)
+                    AXUIElementSetMessagingTimeout(app, 0.05)
+                    var focused: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &focused) == .success,
+                       let focused, CFEqual(focused, target.element) {
+                        lock.lock()
+                        recency.observed(target.id, since: revision, at: ProcessInfo.processInfo.systemUptime)
+                        cache = recency.ordered(cache)
+                        lock.unlock()
+                    }
+                }
+            }
         }
     }
-    private func promoteCachedWindow(_ id: UInt32) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let selected = cache.first(where: { $0.id == id }) else { return }
-        let ordered = [selected] + cache.filter { $0.id != id }
-        cache = ordered.enumerated().map { index, item in
-            WindowItem(
-                id: item.id,
-                processIdentifier: item.processIdentifier,
-                applicationName: item.applicationName,
-                title: item.title,
-                lastSeenOrder: index,
-                sessionIdentifier: item.sessionIdentifier,
-                windowNumber: item.windowNumber
-            )
-        }
+    private func isCurrentActivation(_ token: UInt64) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return activationRevision == token
     }
     private func collect(diagnostics: Bool = false) {
+        lock.lock()
+        let collectionRevision = recency.revision
+        lock.unlock()
         let trusted = AXIsProcessTrusted()
         if diagnostics { print("AX trusted: \(trusted)") }
-        guard trusted else { publish([]); return }
+        guard trusted else { publish([], observedFocus: nil, revision: collectionRevision); return }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let descriptions = (CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         let applications = NSWorkspace.shared.runningApplications.filter {
@@ -143,6 +183,7 @@ private final class WindowCatalog: @unchecked Sendable {
         for application in applications {
             let pid = application.processIdentifier
             let appElement = AXUIElementCreateApplication(pid)
+            observeFocus(pid: pid, app: appElement)
             AXUIElementSetMessagingTimeout(appElement, 0.15)
             var rawWindows: CFTypeRef?
             let status = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &rawWindows)
@@ -216,15 +257,15 @@ private final class WindowCatalog: @unchecked Sendable {
         discovered = discovered.filter { seenTargetIDs.insert($0.id).inserted }
         targets = discovered
         let runningPIDs = Set(applications.map(\.processIdentifier))
+        for pid in Array(focusObservers.keys) where !runningPIDs.contains(pid) {
+            if let observer = focusObservers.removeValue(forKey: pid) {
+                CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+            }
+        }
         otherDesktops.prune(runningPIDs: runningPIDs)
         knownWindowIDs = knownWindowIDs.filter { runningPIDs.contains($0.key.pid) }
-        recency.removeAll { id in !discovered.contains(where: { $0.id == id }) }
-        if let focusedID { recordFocus(focusedID) }
         let cgOrder = descriptions.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
         targets.sort { left, right in
-            let l = recency.firstIndex(of: left.id) ?? Int.max
-            let r = recency.firstIndex(of: right.id) ?? Int.max
-            if l != r { return l < r }
             let lc = left.number.flatMap { cgOrder.firstIndex(of: $0) } ?? Int.max
             let rc = right.number.flatMap { cgOrder.firstIndex(of: $0) } ?? Int.max
             return lc == rc ? left.id < right.id : lc < rc
@@ -232,13 +273,38 @@ private final class WindowCatalog: @unchecked Sendable {
         publish(targets.enumerated().map { index, target in
             WindowItem(id: target.id, processIdentifier: target.pid, applicationName: target.item.applicationName,
                 title: target.item.title, lastSeenOrder: index, sessionIdentifier: sessionIdentifier, windowNumber: target.number)
-        })
+        }, observedFocus: NSWorkspace.shared.frontmostApplication?.processIdentifier == frontPID ? focusedID : nil,
+           revision: collectionRevision)
         if diagnostics { print("Discovered \(targets.count) windows") }
     }
-    private func recordFocus(_ id: UInt32) { recency.removeAll { $0 == id }; recency.insert(id, at: 0) }
-    private func publish(_ items: [WindowItem]) {
+    private func publish(_ items: [WindowItem], observedFocus: UInt32?, revision: UInt64) {
         let mapped = Dictionary(targets.compactMap { target in target.number.map { (target.id, $0) } }, uniquingKeysWith: { first, _ in first })
-        lock.lock(); cache = items; numbers = mapped; lock.unlock()
+        let handles = Dictionary(targets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        lock.lock()
+        recency.retain(Set(items.map(\.id)))
+        if let observedFocus { recency.observed(observedFocus, since: revision, at: ProcessInfo.processInfo.systemUptime) }
+        cache = recency.ordered(items)
+        numbers = mapped
+        activationTargets = items.isEmpty ? [:] : handles
+        lock.unlock()
+    }
+    private func observeFocus(pid: pid_t, app: AXUIElement) {
+        guard focusObservers[pid] == nil else { return }
+        var observer: AXObserver?
+        guard AXObserverCreate(pid, { _, element, _, context in
+            guard let context else { return }
+            var pid: pid_t = 0
+            AXUIElementGetPid(element, &pid)
+            let catalog = Unmanaged<WindowCatalog>.fromOpaque(context).takeUnretainedValue()
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+            catalog.focusedWindow(pid: pid, excludingTransientWindows: true) { _ in }
+        }, &observer) == .success, let observer else { return }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        let focused = AXObserverAddNotification(observer, app, kAXFocusedWindowChangedNotification as CFString, context)
+        let activated = AXObserverAddNotification(observer, app, kAXApplicationActivatedNotification as CFString, context)
+        guard focused == .success || activated == .success else { return }
+        focusObservers[pid] = observer
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
     }
     private func string(_ key: String, _ element: AXUIElement) -> String {
         var raw: CFTypeRef?

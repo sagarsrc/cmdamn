@@ -9,6 +9,8 @@ enum ShortcutAction: Sendable, Equatable {
     case cancel
     case cycleApp(Bool)
     case cycleWorkspaces(Bool)
+    case workspaceModifierReleased
+    case cancelWorkspaceCycleIfOutside
     case cycleUncategorized(Bool)
     case uncategorizedModifierReleased
     case moveFocusedWindowToWorkspaceNumber(Int)
@@ -59,14 +61,14 @@ enum ShortcutCommand: String, CaseIterable, Codable, Sendable {
     var definition: Definition {
         switch self {
         case .cycleWindows:
-            Definition(title: "Cycle workspace windows",
-                help: "Hold to cycle; Shift reverses.",
+            Definition(title: "Windows and workspaces",
+                help: "Tab cycles windows; Left/Right changes workspace; type to search; release to open.",
                 defaultBinding: ShortcutBinding(keyCode: 48, modifiers: CGEventFlags.maskCommand.rawValue),
                 behavior: .windowCycle)
         case .cycleWorkspaces:
             Definition(title: "Cycle workspaces",
-                help: "Tab switches immediately; Shift reverses.",
-                defaultBinding: ShortcutBinding(keyCode: 48, modifiers: CGEventFlags.maskAlternate.rawValue),
+                help: "Optional. Command-Tab already includes workspace navigation.",
+                defaultBinding: ShortcutBinding(keyCode: 48, modifiers: CGEventFlags.maskAlternate.rawValue, enabled: false),
                 behavior: .workspaceCycle)
         case .switchWorkspace:
             Definition(title: "Switch workspace",

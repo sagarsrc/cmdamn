@@ -6,7 +6,7 @@ enum SwitcherPreferences {
 }
 
 private final class SwitcherRowView: NSView {
-    var selected = false
+    var selected = false { didSet { layer?.borderWidth = selected ? 1 : 0; needsDisplay = true } }
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -73,7 +73,34 @@ final class SwitcherPanel: NSPanel {
 
 @MainActor
 final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
-    static let maximumVisibleRows = 7
+    static let maximumVisibleRows = 5
+
+    struct WorkspaceTab: Equatable { let name: String; let count: Int }
+    var workspaceTabs: [WorkspaceTab] = []
+    var selectedWorkspaceIndex = 0
+    var onWorkspaceOffset: ((Int) -> Void)?
+    var onWorkspaceSelected: ((Int) -> Void)?
+    private let workspaceStrip = NSScrollView()
+    private let tabStack = NSStackView()
+    private var renderedTabs: [WorkspaceTab]?
+    private var footerMode: String?
+    private var appIcons: [Int32: NSImage] = [:]
+    private struct RowKey: Hashable {
+        let item: WindowItem
+        let external: Bool
+        let global: Bool
+        let workspace: String?
+        let location: String?
+    }
+    private var rowCache: [RowKey: SwitcherRowView] = [:]
+    private var panelWidth: NSLayoutConstraint?
+    private var panelHeight: NSLayoutConstraint?
+    private let windowArea = NSView()
+
+    static func panelSize(in screen: NSRect) -> NSSize {
+        NSSize(width: min(520, max(1, screen.width - 32)),
+               height: min(368, max(1, screen.height - 48)))
+    }
 
     var onQueryChanged: ((String) -> Void)?
     var onMove: ((Int) -> Void)?
@@ -120,6 +147,8 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
 
         heading.font = NativeTheme.font(ofSize: 13, weight: .semibold)
         heading.textColor = .labelColor
+        heading.lineBreakMode = .byTruncatingMiddle
+        heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         footer.orientation = .horizontal
         footer.alignment = .centerY
         footer.spacing = 14
@@ -140,13 +169,39 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         footerArea.orientation = .vertical
         footerArea.alignment = .leading
         footerArea.spacing = 10
-        let content = NSStackView(views: [header, searchField, stackView, emptyLabel, footerArea])
+        tabStack.orientation = .horizontal
+        tabStack.spacing = 4
+        tabStack.translatesAutoresizingMaskIntoConstraints = false
+        let tabDocument = NSView()
+        tabDocument.translatesAutoresizingMaskIntoConstraints = false
+        tabDocument.addSubview(tabStack)
+        workspaceStrip.documentView = tabDocument
+        workspaceStrip.drawsBackground = false
+        workspaceStrip.hasHorizontalScroller = true
+        workspaceStrip.autohidesScrollers = true
+        workspaceStrip.scrollerStyle = .overlay
+        workspaceStrip.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            workspaceStrip.heightAnchor.constraint(equalToConstant: 30),
+            tabDocument.heightAnchor.constraint(equalTo: workspaceStrip.contentView.heightAnchor),
+            tabStack.leadingAnchor.constraint(equalTo: tabDocument.leadingAnchor),
+            tabStack.trailingAnchor.constraint(equalTo: tabDocument.trailingAnchor),
+            tabStack.topAnchor.constraint(equalTo: tabDocument.topAnchor),
+            tabStack.bottomAnchor.constraint(equalTo: tabDocument.bottomAnchor),
+        ])
+        windowArea.translatesAutoresizingMaskIntoConstraints = false
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        windowArea.addSubview(stackView)
+        windowArea.addSubview(emptyLabel)
+        let content = NSStackView(views: [workspaceStrip, header, searchField, windowArea, footerArea])
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 8
         content.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         content.translatesAutoresizingMaskIntoConstraints = false
         effectView.addSubview(content)
+        panelWidth = effectView.widthAnchor.constraint(equalToConstant: 520)
+        panelHeight = effectView.heightAnchor.constraint(equalToConstant: 368)
 
         NSLayoutConstraint.activate([
             content.leadingAnchor.constraint(equalTo: effectView.leadingAnchor),
@@ -154,7 +209,17 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
             content.topAnchor.constraint(equalTo: effectView.topAnchor),
             content.bottomAnchor.constraint(equalTo: effectView.bottomAnchor),
             searchField.heightAnchor.constraint(equalToConstant: 36),
-            stackView.widthAnchor.constraint(equalToConstant: 472),
+            panelWidth!,
+            panelHeight!,
+            windowArea.widthAnchor.constraint(equalTo: effectView.widthAnchor, constant: -24),
+            windowArea.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+            stackView.topAnchor.constraint(equalTo: windowArea.topAnchor),
+            stackView.leadingAnchor.constraint(equalTo: windowArea.leadingAnchor),
+            stackView.bottomAnchor.constraint(lessThanOrEqualTo: windowArea.bottomAnchor),
+            stackView.widthAnchor.constraint(equalTo: effectView.widthAnchor, constant: -24),
+            emptyLabel.topAnchor.constraint(equalTo: windowArea.topAnchor, constant: 16),
+            emptyLabel.leadingAnchor.constraint(equalTo: windowArea.leadingAnchor),
+            workspaceStrip.widthAnchor.constraint(equalTo: stackView.widthAnchor),
             header.widthAnchor.constraint(equalTo: stackView.widthAnchor),
             searchField.widthAnchor.constraint(equalTo: stackView.widthAnchor),
             emptyLabel.widthAnchor.constraint(equalTo: stackView.widthAnchor),
@@ -167,6 +232,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
 
     func render(state: SwitcherState) {
         _ = view
+        renderWorkspaceTabs()
         let pointer = NSEvent.mouseLocation
         hoverGate.reset(x: Double(pointer.x), y: Double(pointer.y))
         let standardTitles = ["ALL WINDOWS": "All windows", "WORKSPACES": "Workspaces", "UNCATEGORIZED": "Uncategorized", "CURRENT APP": "Current app", "WORKSPACE": "Workspace"]
@@ -185,7 +251,12 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
             $0.removeFromSuperview()
         }
 
-        let maximumRows = Self.maximumVisibleRows
+        view.layoutSubtreeIfNeeded()
+        let sectionHeight: CGFloat = state.externalSectionStart == nil ? 0 : 26
+        let maximumRows = min(Self.maximumVisibleRows, max(1, Int((windowArea.bounds.height - sectionHeight + 2) / 48)))
+        position.stringValue = state.visibleWindows.count > maximumRows
+            ? "\(state.selectedIndex + 1) / \(state.visibleWindows.count)" : ""
+        position.isHidden = position.stringValue.isEmpty
         let startIndex = min(max(0, state.selectedIndex - maximumRows / 2), max(0, state.visibleWindows.count - maximumRows))
         let endIndex = min(state.visibleWindows.count, startIndex + maximumRows)
         var visibleIndices = Array(startIndex..<endIndex)
@@ -205,12 +276,84 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
             }
             stackView.addArrangedSubview(makeRow(item: state.visibleWindows[index], isSelected: index == state.selectedIndex, index: index, isExternal: external))
         }
+        emptyLabel.stringValue = state.query.isEmpty && !workspaceTabs.isEmpty ? "No open windows in this workspace" : "No matching windows"
         emptyLabel.isHidden = !state.visibleWindows.isEmpty
+        view.layoutSubtreeIfNeeded()
+        if tabStack.arrangedSubviews.indices.contains(selectedWorkspaceIndex) {
+            tabStack.scrollToVisible(tabStack.arrangedSubviews[selectedWorkspaceIndex].frame)
+        }
     }
 
+    func setPanelSize(_ size: NSSize) {
+        _ = view
+        panelWidth?.constant = size.width
+        panelHeight?.constant = size.height
+    }
+
+    func preparePresentation(windows: [WindowItem]) {
+        rowCache = [:]
+        let pids = Set(windows.map(\.processIdentifier))
+        appIcons = appIcons.filter { pids.contains($0.key) }
+    }
+
+    private func renderWorkspaceTabs() {
+        workspaceStrip.isHidden = workspaceTabs.isEmpty
+        if renderedTabs == workspaceTabs {
+            for (index, view) in tabStack.arrangedSubviews.enumerated() {
+                guard let button = view as? WorkspaceTabButton else { continue }
+                let selected = index == selectedWorkspaceIndex
+                if button.selected != selected {
+                    button.selected = selected
+                    button.font = .systemFont(ofSize: 12, weight: selected ? .semibold : .medium)
+                    button.setAccessibilityValue(selected ? "Selected" : "")
+                    button.needsDisplay = true
+                }
+            }
+            return
+        }
+        renderedTabs = workspaceTabs
+        tabStack.arrangedSubviews.forEach { tabStack.removeArrangedSubview($0); $0.removeFromSuperview() }
+        for (index, tab) in workspaceTabs.enumerated() {
+            let button = WorkspaceTabButton(title: tab.name, target: self, action: #selector(selectWorkspaceTab(_:)))
+            button.tag = index
+            button.selected = index == selectedWorkspaceIndex
+            button.toolTip = "\(tab.name), \(tab.count) \(tab.count == 1 ? "window" : "windows")"
+            button.setAccessibilityLabel(button.toolTip)
+            button.setAccessibilityValue(button.selected ? "Selected" : "")
+            button.lineBreakMode = .byTruncatingMiddle
+            button.font = .systemFont(ofSize: 12, weight: button.selected ? .semibold : .medium)
+            tabStack.addArrangedSubview(button)
+            let textWidth = (tab.name as NSString).size(withAttributes: [.font: button.font!]).width
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: min(148, max(64, textWidth + 24))),
+                button.heightAnchor.constraint(equalToConstant: 30),
+            ])
+        }
+    }
+
+    @objc private func selectWorkspaceTab(_ button: NSButton) { onWorkspaceSelected?(button.tag) }
+
     private func renderFooter(cycling: Bool) {
+        let mode = "\(cycling)-\(!workspaceTabs.isEmpty)"
+        guard footerMode != mode else { return }
+        footerMode = mode
         footer.arrangedSubviews.forEach { footer.removeArrangedSubview($0); $0.removeFromSuperview() }
         if cycling {
+            if !workspaceTabs.isEmpty {
+                footer.spacing = 10
+                footer.addArrangedSubview(footerHint(["←", "→"], "Workspace"))
+                footer.addArrangedSubview(footerHint(["↑", "↓"], "Window"))
+                let spacer = NSView()
+                spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+                footer.addArrangedSubview(spacer)
+                let search = NSTextField(labelWithString: "Type to search")
+                search.font = NativeTheme.font(ofSize: 12)
+                search.textColor = .secondaryLabelColor
+                search.toolTip = "Release the held modifier to open. Command-comma opens Settings."
+                footer.addArrangedSubview(search)
+                footer.addArrangedSubview(footerHint(["esc"], "Cancel"))
+                return
+            }
             let search = NSTextField(labelWithString: "Type to search")
             search.font = NativeTheme.font(ofSize: 13)
             search.textColor = .secondaryLabelColor
@@ -268,9 +411,13 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
             onCancel?()
         case 36, 76:
             onCommit?()
-        case 125:
+        case 124 where !workspaceTabs.isEmpty:
+            onWorkspaceOffset?(1)
+        case 123 where !workspaceTabs.isEmpty:
+            onWorkspaceOffset?(-1)
+        case 124, 125:
             onMove?(1)
-        case 126:
+        case 123, 126:
             onMove?(-1)
         default:
             return false
@@ -279,6 +426,14 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
     }
 
     private func makeRow(item: WindowItem, isSelected: Bool, index: Int, isExternal: Bool) -> NSView {
+        let key = RowKey(item: item, external: isExternal, global: contextTitle == "All windows" || contextTitle == "Current app",
+                         workspace: workspaceLabels[item.id], location: locationLabels[item.id]?.detail)
+        if let row = rowCache[key] {
+            row.selected = isSelected
+            row.onHover = { [weak self] in self?.selectFromHover(index: index) }
+            row.onClick = { [weak self] in self?.onSelectIndex?(index); self?.onCommit?() }
+            return row
+        }
         let row = SwitcherRowView()
         row.selected = isSelected
         row.onHover = { [weak self] in
@@ -300,19 +455,27 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
 
         let icon = NSImageView()
         icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.image = NSRunningApplication(processIdentifier: pid_t(item.processIdentifier))?.icon
-            ?? NSImage(systemSymbolName: "square.stack.3d.up.fill", accessibilityDescription: nil)
+        if appIcons[item.processIdentifier] == nil {
+            appIcons[item.processIdentifier] = NSRunningApplication(processIdentifier: item.processIdentifier)?.icon
+                ?? NSImage(systemSymbolName: "square.stack.3d.up.fill", accessibilityDescription: nil)
+        }
+        icon.image = appIcons[item.processIdentifier]
         icon.translatesAutoresizingMaskIntoConstraints = false
 
         let app = NSTextField(labelWithString: item.applicationName)
         app.font = NativeTheme.font(ofSize: 13, weight: .semibold)
         app.textColor = .labelColor
         app.lineBreakMode = .byTruncatingTail
+        app.maximumNumberOfLines = 1
+        app.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let title = NSTextField(labelWithString: item.title)
         title.font = NativeTheme.font(ofSize: 12)
         title.textColor = .secondaryLabelColor
-        title.lineBreakMode = .byTruncatingTail
+        title.maximumNumberOfLines = 1
+        title.lineBreakMode = .byTruncatingMiddle
+        title.toolTip = item.title
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let nameLine = NSStackView(views: [app])
         nameLine.orientation = .horizontal
@@ -332,6 +495,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         labels.orientation = .vertical
         labels.alignment = .leading
         labels.spacing = 2
+        title.widthAnchor.constraint(equalTo: labels.widthAnchor).isActive = true
 
         var parts: [NSView] = [icon, labels]
         labels.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -348,7 +512,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
 
         NSLayoutConstraint.activate([
             row.heightAnchor.constraint(equalToConstant: 46),
-            row.widthAnchor.constraint(equalToConstant: 472),
+            row.widthAnchor.constraint(equalToConstant: (panelWidth?.constant ?? 520) - 24),
             icon.widthAnchor.constraint(equalToConstant: 28),
             icon.heightAnchor.constraint(equalToConstant: 28),
             content.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 10),
@@ -356,6 +520,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
             content.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             labels.widthAnchor.constraint(lessThanOrEqualToConstant: 414),
         ])
+        rowCache[key] = row
         return row
     }
 
@@ -400,7 +565,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         separator.addSubview(line)
         separator.addSubview(label)
         NSLayoutConstraint.activate([
-            separator.widthAnchor.constraint(equalToConstant: 472),
+            separator.widthAnchor.constraint(equalToConstant: (panelWidth?.constant ?? 520) - 24),
             separator.heightAnchor.constraint(equalToConstant: 24),
             line.leadingAnchor.constraint(equalTo: separator.leadingAnchor, constant: 10),
             line.trailingAnchor.constraint(equalTo: separator.trailingAnchor, constant: -10),
@@ -416,5 +581,125 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         let pointer = NSEvent.mouseLocation
         guard hoverGate.shouldSelect(x: Double(pointer.x), y: Double(pointer.y)) else { return }
         onSelectIndex?(index)
+    }
+}
+
+private final class WorkspaceTabButton: NSButton {
+    var selected = false
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        isBordered = false
+        bezelStyle = .inline
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+    required init?(coder: NSCoder) { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        if selected {
+            NativeTheme.selection.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        }
+        super.draw(dirtyRect)
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+extension SwitcherViewController {
+    /// Render fixture data only; never opens a panel or changes real workspaces.
+    static func runLayoutChecks() {
+        _ = NSApplication.shared
+        let controller = SwitcherViewController()
+        let panel = SwitcherPanel()
+        panel.contentViewController = controller
+        let fixedSize = Self.panelSize(in: NSRect(x: 0, y: 0, width: 1440, height: 900))
+        controller.setPanelSize(fixedSize)
+        panel.setContentSize(fixedSize)
+        let path = "/Users/developer/" + String(repeating: "very-long-project-folder/", count: 100) + "index.ts"
+        let windows = [
+            WindowItem(id: 1, processIdentifier: -1, applicationName: "Code", title: path, lastSeenOrder: 0),
+            WindowItem(id: 2, processIdentifier: -1, applicationName: "Terminal", title: "cmdamn — swift build", lastSeenOrder: 1),
+            WindowItem(id: 3, processIdentifier: -1, applicationName: "Safari", title: "Project planning", lastSeenOrder: 2),
+        ]
+        let outside = WindowItem(id: 4, processIdentifier: -1, applicationName: "Notes", title: "Research notes", lastSeenOrder: 3)
+        controller.workspaceTabs = [.init(name: "fpai", count: 3), .init(name: "Research and development with a very long workspace name", count: 1), .init(name: "Uncategorized", count: 0)]
+        controller.workspaceLabels = [1: "fpai", 2: "fpai", 3: "fpai", 4: "Research"]
+        controller.contextTitle = "fpai"
+        var state = SwitcherState()
+        state.present(windows: windows, mode: .cycling, externalWindows: [outside])
+        var workspaceOffset = 0
+        controller.onWorkspaceOffset = { workspaceOffset = $0 }
+        let right = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 124)!
+        precondition(controller.handleKey(right) && workspaceOffset == 1, "Local panel arrows change workspaces")
+        for (name, appearance, query) in [("unified-switcher-light", NSAppearance.Name.aqua, ""),
+                                           ("unified-switcher-dark", .darkAqua, ""),
+                                           ("unified-switcher-search", .aqua, "research")] {
+            controller.view.appearance = NSAppearance(named: appearance)
+            state.updateQuery(query)
+            controller.render(state: state)
+            controller.view.layoutSubtreeIfNeeded()
+            precondition(controller.view.bounds.size == fixedSize, "Workspace and query changes cannot resize the switcher")
+            precondition(controller.stackView.frame.height <= controller.windowArea.bounds.height + 1, "Visible rows fit the fixed window area")
+            precondition(!controller.workspaceStrip.isHidden && controller.tabStack.arrangedSubviews.count == 3)
+            precondition(!panel.isVisible, "Layout checks must not display desktop UI")
+            if !query.isEmpty { precondition(state.selection?.id == 4 && state.selectionIsExternal, "Cross-workspace search is preserved") }
+            func checkFields(_ view: NSView) {
+                if let field = view as? NSTextField, field.toolTip == path {
+                    let rect = field.convert(field.bounds, to: controller.view)
+                    precondition(rect.maxX <= 520 && rect.minX >= 0, "Path text stays inside its row")
+                }
+                view.subviews.forEach(checkFields)
+            }
+            checkFields(controller.view)
+            if let directory = ProcessInfo.processInfo.environment["CMDAMN_PREVIEW_OUTPUT_DIRECTORY"] {
+                controller.view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    if let bitmap = controller.view.bitmapImageRepForCachingDisplay(in: controller.view.bounds) {
+                        controller.view.cacheDisplay(in: controller.view.bounds, to: bitmap)
+                        let url = URL(fileURLWithPath: directory).appendingPathComponent("\(name).png")
+                        try! bitmap.representation(using: .png, properties: [:])!.write(to: url)
+                    }
+                }
+            }
+        }
+        state.present(windows: [], mode: .cycling, externalWindows: windows)
+        controller.selectedWorkspaceIndex = 2
+        controller.contextTitle = "Uncategorized"
+        controller.render(state: state)
+        precondition(!controller.emptyLabel.isHidden && controller.emptyLabel.stringValue == "No open windows in this workspace")
+        let fixedFrame = panel.frame
+        let footerFrame = controller.footer.convert(controller.footer.bounds, to: controller.view)
+        let tabFrame = controller.workspaceStrip.convert(controller.workspaceStrip.bounds, to: controller.view)
+        for count in [0, 1, 3, 14] {
+            let candidates = (0..<count).map { index in
+                WindowItem(id: UInt32(index + 10), processIdentifier: -1, applicationName: "Code", title: path, lastSeenOrder: index)
+            }
+            for query in ["", "index", "no-match-fixture"] {
+                state.present(windows: candidates, mode: .cycling, externalWindows: [outside])
+                state.updateQuery(query)
+                controller.render(state: state)
+                controller.view.layoutSubtreeIfNeeded()
+                precondition(panel.frame == fixedFrame && controller.view.bounds.size == fixedSize,
+                             "Empty, sparse, busy, and filtered workspaces must have identical panel frames")
+                precondition(controller.footer.convert(controller.footer.bounds, to: controller.view) == footerFrame,
+                             "The footer must stay anchored while workspace contents change")
+                precondition(controller.workspaceStrip.convert(controller.workspaceStrip.bounds, to: controller.view) == tabFrame,
+                             "Workspace tabs must stay anchored while search appears")
+                precondition(controller.stackView.frame.height <= controller.windowArea.bounds.height + 1)
+            }
+        }
+        controller.workspaceTabs = (0..<30).map { .init(name: "Workspace \($0 + 1)", count: 0) }
+        controller.selectedWorkspaceIndex = 29
+        controller.render(state: state)
+        precondition(controller.tabStack.visibleRect.intersects(controller.tabStack.arrangedSubviews[29].frame), "Workspace tabs scroll into view")
+        if ProcessInfo.processInfo.environment["CMDAMN_SWITCHER_BENCHMARK"] == "1" {
+            controller.workspaceTabs = [.init(name: "fpai", count: 3), .init(name: "Research", count: 1), .init(name: "Uncategorized", count: 0)]
+            let start = ProcessInfo.processInfo.systemUptime
+            for index in 0..<100 {
+                controller.selectedWorkspaceIndex = index % 3
+                controller.contextTitle = controller.workspaceTabs[index % 3].name
+                state.present(windows: Array(windows.prefix(index % 4)), mode: .cycling)
+                controller.render(state: state)
+            }
+            let milliseconds = (ProcessInfo.processInfo.systemUptime - start) * 1000
+            print(String(format: "Cached workspace rendering fixture: 100 transitions in %.1f ms (%.2f ms/transition)", milliseconds, milliseconds / 100))
+        }
     }
 }

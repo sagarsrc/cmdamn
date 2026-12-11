@@ -7,6 +7,7 @@ final class ShortcutPreferences: @unchecked Sendable {
     static let overviewMigrationKey = "shortcutOverviewDefault.v3"
     static let moveGestureMigrationKey = "shortcutMoveGestureDefault.v6"
     static let workspaceCycleMigrationKey = "shortcutWorkspaceCycleDefault.v4"
+    static let unifiedSwitcherMigrationKey = "shortcutUnifiedSwitcherDefault.v7"
     var isRecording = false
     private let defaults: UserDefaults
     private var bindings: [ShortcutCommand: ShortcutBinding]
@@ -16,6 +17,7 @@ final class ShortcutPreferences: @unchecked Sendable {
         migrateOverviewDefaultIfNeeded()
         migrateWorkspaceCycleDefaultIfNeeded()
         migrateMoveGestureDefaultIfNeeded()
+        migrateUnifiedSwitcherDefaultIfNeeded()
     }
     func binding(_ command: ShortcutCommand) -> ShortcutBinding { bindings[command] ?? command.defaultBinding }
     var allBindings: [ShortcutCommand: ShortcutBinding] {
@@ -41,7 +43,7 @@ final class ShortcutPreferences: @unchecked Sendable {
             guard !binding.flags.subtracting(.maskShift).isEmpty else { return "Shift alone cannot be a global shortcut." }
             if command.isNumberFamily, workspaceNumber(forKeyCode: binding.keyCode) == nil { return "Use a number key with the modifiers for this action." }
             if !binding.rightCommand, binding.flags == CGEventFlags([.maskCommand, .maskShift]), (command.isNumberFamily || [20, 21, 23].contains(binding.keyCode)) { return "Use Right Cmd for this shortcut to preserve macOS screenshots." }
-            if command != .cycleWindows, binding.keyCode == 48, binding.flags == .maskCommand { return "Command-Tab is reserved for active workspace windows." }
+            if command != .cycleWindows, binding.keyCode == 48, binding.flags == .maskCommand { return "Command-Tab is reserved for the window and workspace switcher." }
             for other in ShortcutCommand.allCases where other != command {
                 let candidate = bindings[other] ?? other.defaultBinding
                 guard candidate.enabled, candidate.gesture == nil else { continue }
@@ -88,6 +90,7 @@ final class ShortcutPreferences: @unchecked Sendable {
         defaults.set(true, forKey: Self.overviewMigrationKey)
         defaults.set(true, forKey: Self.workspaceCycleMigrationKey)
         defaults.set(true, forKey: Self.moveGestureMigrationKey)
+        defaults.set(true, forKey: Self.unifiedSwitcherMigrationKey)
     }
 
     func replaceBindings(_ proposed: [ShortcutCommand: ShortcutBinding]) throws {
@@ -101,6 +104,16 @@ final class ShortcutPreferences: @unchecked Sendable {
 
     private func persist() {
         if let data = try? JSONEncoder().encode(bindings) { defaults.set(data, forKey: Self.defaultsKey) }
+    }
+
+    private func migrateUnifiedSwitcherDefaultIfNeeded() {
+        guard !defaults.bool(forKey: Self.unifiedSwitcherMigrationKey) else { return }
+        let previous = ShortcutBinding(keyCode: 48, modifiers: CGEventFlags.maskAlternate.rawValue)
+        if bindings[.cycleWorkspaces] == nil || bindings[.cycleWorkspaces] == previous {
+            bindings[.cycleWorkspaces] = ShortcutCommand.cycleWorkspaces.defaultBinding
+            persist()
+        }
+        defaults.set(true, forKey: Self.unifiedSwitcherMigrationKey)
     }
 
     /// Upgrade the old defaults once. Custom bindings and all unrelated commands

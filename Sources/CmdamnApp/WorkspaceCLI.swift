@@ -93,6 +93,8 @@ enum WorkspaceCLI {
         VSCodeProject.runChecks()
         ShortcutPreferences.runChecks()
         GlobalShortcutMonitor.runRoutingChecks()
+        SwitcherViewController.runLayoutChecks()
+        WorkspacePreviewCache.runChecks()
         OverviewKeyboardState.runChecks()
         WindowLocation.runChecks()
         checkEmptyUncategorizedFallback()

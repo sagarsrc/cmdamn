@@ -37,7 +37,7 @@ It downloads the versioned ZIP, checks its SHA-256, verifies the app’s local c
 
 ## What it does
 
-- **Switch individual windows.** Command-Tab cycles the active workspace’s windows. Type while cycling to search app names and titles; release Command to focus the result.
+- **Switch individual windows.** Command-Tab opens one compact window and workspace switcher. Keep Command held: Tab or Shift-Tab cycles windows, Left/Right previews workspaces, Up/Down selects a window, and typing searches app names and titles. Release Command to open the selection; Escape cancels.
 - **Organize windows into workspaces.** Split one app’s windows across Work, Personal or any groups you name. Use the live overview to drag windows or move them by number.
 - **Search across workspaces.** Matches outside the current workspace appear in a separate section. Opening one keeps its assignment.
 - **Save layouts.** Save named snapshots of groups and assignments, then restore them after confirmation. Command-S updates your quick-save layout with visible feedback.
@@ -53,12 +53,12 @@ Command-Tab keeps the active virtual workspace’s windows together across nativ
 
 | Shortcut | Action |
 |---|---|
-| `cmd` + `Tab` | Cycle workspace windows; Shift reverses |
+| `cmd` + `Tab` | Open the unified switcher; Tab cycles windows; Shift reverses |
 | Release `cmd` | Focus the selected window |
 | Type while cycling | Search windows |
 | `cmd` + `,` while cycling | Open Settings |
 | `Option` + `Space` | Open the Windows overview |
-| `Option` + `Tab` | Cycle workspaces; Shift reverses |
+| Hold `Command`, then `←` / `→` after opening the switcher | Preview the previous / next workspace |
 | Right `cmd` + `1–9` / `0` | Switch workspace / Uncategorized |
 | Double-tap Right `cmd`, release, then `1–9` / `0` | Move the focused window to a workspace / Uncategorized |
 | `cmd` + backtick | Cycle the current app’s windows |
@@ -94,6 +94,16 @@ open dist/Cmdamn.app
 For local development, `./scripts/dev-install.sh` rebuilds and launches one copy. See [development and testing](docs/guides/development-testing.md).
 
 ## Build a release
+
+Commit your source changes on `main`, then publish the next preview and install it locally:
+
+```sh
+./scripts/release.sh --install
+```
+
+The script picks the next preview version, runs checks, builds and verifies the universal DMG, updates download links and release notes, commits the version updates, pushes the tag, waits for GitHub, and verifies the public downloads. Use `--dry-run` to preview the steps or `--resume <tag>` to finish verification after an interruption. It uses your saved GitHub credentials without changing the active account.
+
+To build download files locally without publishing:
 
 ```sh
 ./scripts/build-release.sh v0.1.0-preview.3 --preview

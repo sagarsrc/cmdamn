@@ -9,8 +9,10 @@ final class SwitcherController {
     }
     private let windowProvider = WindowProvider.shared
     private let shortcutMonitor = GlobalShortcutMonitor()
+    private var eventGeneration: UInt64?
     private let panel = SwitcherPanel()
     private let assignmentFeedback = WorkspaceFeedback()
+    private var workspaceCycle: WorkspaceCycleState?
     private let viewController = SwitcherViewController()
     private var state = SwitcherState()
     private var applicationToRestore: NSRunningApplication?
@@ -21,6 +23,10 @@ final class SwitcherController {
     private lazy var workspaceOptions = WorkspaceOptionsController(store: workspaces)
     private var searchAll = false
     private var sourceWindows: [WindowItem] = []
+    private let previewCache = WorkspacePreviewCache()
+    private var locationCache: [UInt32: WindowLocation.Label] = [:]
+    private var locationCacheTime: TimeInterval = 0
+    private var locationRefresh: Task<Void, Never>?
     private var activeAppPID: pid_t?
     private var appOnly = false
     private var uncategorizedOnly = false
@@ -43,7 +49,7 @@ final class SwitcherController {
         let follower = WorkspaceFocusFollower(store: workspaces, provider: windowProvider)
         follower.shouldFollowFocus = { [weak self] in
             guard let self else { return false }
-            return !self.panel.isVisible && !self.overview.isVisible && !ShortcutPreferences.shared.isRecording
+            return self.workspaceCycle == nil && !self.panel.isVisible && !self.overview.isVisible && !ShortcutPreferences.shared.isRecording
         }
         follower.onFollow = { [weak self] window in
             guard let self else { return }
@@ -82,7 +88,18 @@ final class SwitcherController {
         viewController.onSelectIndex = { [weak self] index in self?.selectSelection(index: index) }
         viewController.onCommit = { [weak self] in self?.commitSelection() }
         viewController.onCancel = { [weak self] in self?.dismiss() }
-        shortcutMonitor.onAction = { [weak self] action in self?.handle(action) }
+        viewController.onWorkspaceOffset = { [weak self] offset in self?.cycleWorkspace(backward: offset < 0) }
+        viewController.onWorkspaceSelected = { [weak self] index in
+            guard let self, self.workspaceCycle != nil else { return }
+            self.workspaceCycle?.select(index: index)
+            self.showPendingWorkspace()
+        }
+        shortcutMonitor.onAction = { [weak self] action, generation in
+            guard let self else { return }
+            self.eventGeneration = generation
+            self.handle(action)
+            self.eventGeneration = nil
+        }
         workspaces.onActivate = { [weak self] id in self?.activateWorkspace(id) }
         workspaces.onActivateUncategorized = { [weak self] in self?.activateUncategorized() }
         workspaces.onManage = { [weak self] in self?.manageWorkspaces() }
@@ -147,29 +164,30 @@ final class SwitcherController {
 
     private func activateWorkspaceChoice(_ choice: WorkspaceChoice) {
         focusFollower.suspendForProgrammaticActivation(settlingTime: 1.5)
-        rememberFrontmostWindow()
         let cached = windowProvider.cachedWindows
         let allWindows = cached.isEmpty ? windowProvider.currentWindows() : cached
-        let windows = windows(for: choice, from: allWindows)
+        previewCache.prepare(windows: allWindows, groups: workspaces.groups) { id in
+            workspaces.windows(in: id, from: allWindows)
+        }
+        rememberFrontmostWindow()
+        let windows = windows(for: choice)
         let sequence = WorkspaceActivation.sequence(windows: windows, preferredID: preferredWindowIDs[choice])
         if let preferred = sequence.last { preferredWindowIDs[choice] = preferred.id }
-        for window in sequence { windowProvider.activate(window) }
+        windowProvider.activateWorkspace(sequence)
         presentedWorkspace = choice
     }
 
     private func rememberFrontmostWindow() {
         guard let presentedWorkspace else { return }
-        let cached = windowProvider.cachedWindows
-        let allWindows = cached.isEmpty ? windowProvider.currentWindows() : cached
-        guard let frontmost = windows(for: presentedWorkspace, from: allWindows)
+        guard let frontmost = windows(for: presentedWorkspace)
             .min(by: { $0.lastSeenOrder < $1.lastSeenOrder }) else { return }
         preferredWindowIDs[presentedWorkspace] = frontmost.id
     }
 
-    private func windows(for choice: WorkspaceChoice, from allWindows: [WindowItem]) -> [WindowItem] {
+    private func windows(for choice: WorkspaceChoice) -> [WindowItem] {
         switch choice {
-        case .named(let id): workspaces.windows(in: id, from: allWindows)
-        case .uncategorized: workspaces.uncategorizedWindows(from: allWindows)
+        case .named(let id): previewCache.windows(in: id)
+        case .uncategorized: previewCache.windows(in: nil)
         }
     }
 
@@ -177,6 +195,10 @@ final class SwitcherController {
         switch action {
         case .cycleWorkspaces(let backward):
             cycleWorkspace(backward: backward)
+        case .workspaceModifierReleased:
+            if panel.isVisible { commitSelection() }
+        case .cancelWorkspaceCycleIfOutside:
+            if panel.isVisible, !panel.frame.contains(NSEvent.mouseLocation) { dismiss() }
         case .cycleUncategorized(let backward):
             if panel.isVisible && uncategorizedOnly { moveSelection(by: backward ? -1 : 1) }
             else { present(mode: .cycling, cycleDirection: backward ? .backward : .forward, onlyUncategorized: true) }
@@ -220,21 +242,34 @@ final class SwitcherController {
     }
 
     private func cycleWorkspace(backward: Bool) {
-        let count = workspaces.groups.count + 1
-        guard count > 1 else { return }
-        let current = workspaces.activeID.flatMap { id in workspaces.groups.firstIndex { $0.id == id } }
-            ?? workspaces.groups.count
-        let next = (current + (backward ? count - 1 : 1)) % count
-        if panel.isVisible { dismiss(restorePreviousApplication: false) }
-        overview.hide()
-        if next == workspaces.groups.count {
-            workspaces.activateUncategorized()
-            assignmentFeedback.show("0  Uncategorized", detail: "Option + Tab to switch workspace")
-        } else {
-            let group = workspaces.groups[next]
-            workspaces.activate(id: group.id)
-            assignmentFeedback.show("\(next + 1)  \(group.name)", detail: "Option + Tab to switch workspace")
+        if !panel.isVisible || workspaceCycle == nil { present(mode: .cycling) }
+        workspaceCycle?.advance(backward: backward)
+        showPendingWorkspace()
+    }
+
+    private var pendingWorkspace: WorkspaceChoice? {
+        guard let workspaceCycle else { return nil }
+        return workspaceCycle.selection.map(WorkspaceChoice.named) ?? .uncategorized
+    }
+
+    private var pendingWorkspaceName: String {
+        switch pendingWorkspace {
+        case .named(let id): workspaces.groups.first { $0.id == id }?.name ?? "Workspace"
+        case .uncategorized: "Uncategorized"
+        case nil: workspaces.groups.first { $0.id == workspaces.activeID }?.name ?? "Uncategorized"
         }
+    }
+
+    private func showPendingWorkspace() {
+        guard workspaceCycle != nil else { return }
+        searchAll = false
+        let query = state.query
+        state.present(windows: scopedWindows(), mode: .cycling, externalWindows: outsideSearchCandidates())
+        state.select(index: 0)
+        if !query.isEmpty { state.updateQuery(query) }
+        viewController.contextTitle = pendingWorkspaceName
+        updateWorkspaceLabels()
+        viewController.render(state: state)
     }
 
     private func moveFocusedWindow(toWorkspaceNumber number: Int) {
@@ -261,6 +296,13 @@ final class SwitcherController {
     }
 
     private func selectWorkspace(number: Int, continueWindowCycle: Bool) {
+        if continueWindowCycle, let cycle = workspaceCycle {
+            let index = number == 0 ? cycle.workspaceIDs.count - 1 : number - 1
+            guard number == 0 || workspaces.groups.indices.contains(index) else { return }
+            workspaceCycle?.select(index: index)
+            showPendingWorkspace()
+            return
+        }
         if number == 0 {
             if !continueWindowCycle, workspaces.isUncategorizedActive { return }
             if panel.isVisible { dismiss(restorePreviousApplication: false) }
@@ -293,28 +335,32 @@ final class SwitcherController {
         // Search and window cycling share this panel. Neither may stack over
         // the separate overview panel when invoked from its keyboard shortcut.
         overview.hide()
-        shortcutMonitor.isPresenting = true
-        shortcutMonitor.capturesTyping = mode == .cycling
+        let currentInput = eventGeneration == nil || (eventGeneration == shortcutMonitor.generation
+            && (mode == .searching || shortcutMonitor.hasActiveCycle))
+        if currentInput {
+            shortcutMonitor.isPresenting = true
+            shortcutMonitor.capturesTyping = mode == .cycling
+        }
         appOnly = activeAppOnly
         uncategorizedOnly = onlyUncategorized
         activeAppPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        searchAll = searchGlobally || (workspaces.activeID == nil && !workspaces.isUncategorizedActive)
+        workspaceCycle = mode == .cycling && !activeAppOnly && !onlyUncategorized
+            ? WorkspaceCycleState(workspaceIDs: workspaces.groups.map(\.id), activeID: workspaces.activeID) : nil
+        if currentInput { shortcutMonitor.allowsWorkspaceNavigation = workspaceCycle != nil }
+        searchAll = searchGlobally || (workspaceCycle == nil && workspaces.activeID == nil && !workspaces.isUncategorizedActive)
         let allWindows = windowProvider.currentWindows()
         sourceWindows = allWindows
-        if mode == .cycling, !activeAppOnly, !onlyUncategorized, !searchAll,
-           let fallback = workspaces.fallbackFromEmptyUncategorized(from: allWindows) {
-            presentedWorkspace = .named(fallback)
+        viewController.preparePresentation(windows: allWindows)
+        previewCache.prepare(windows: allWindows, groups: workspaces.groups) { id in
+            workspaces.windows(in: id, from: allWindows)
         }
         let windows = scopedWindows()
-        let name = workspaces.isUncategorizedActive
-            ? "Uncategorized"
-            : workspaces.groups.first(where: { $0.id == workspaces.activeID })?.name
-        viewController.contextTitle = onlyUncategorized ? "Uncategorized" : activeAppOnly ? "Current app" : (searchAll ? "All windows" : (name ?? "Workspace"))
+        let name = pendingWorkspaceName
+        viewController.contextTitle = onlyUncategorized ? "Uncategorized" : activeAppOnly ? "Current app" : (searchAll ? "All windows" : name)
         state.present(windows: windows, mode: mode, cycleDirection: cycleDirection, externalWindows: outsideSearchCandidates())
         updateWorkspaceLabels()
-        viewController.render(state: state)
-
         resizePanel()
+        viewController.render(state: state)
         centerPanel()
 
         if mode == .searching {
@@ -325,6 +371,7 @@ final class SwitcherController {
         } else {
             panel.orderFrontRegardless()
         }
+        refreshLocationsAfterPresentation()
     }
 
     private func centerPanel() {
@@ -334,14 +381,14 @@ final class SwitcherController {
         let panelFrame = panel.frame
         panel.setFrameOrigin(NSPoint(
             x: frame.midX - panelFrame.width / 2,
-            y: frame.midY - panelFrame.height / 2 + 40
+            y: max(frame.minY + 24, min(frame.midY - panelFrame.height / 2 + 40,
+                                       frame.maxY - panelFrame.height - 24))
         ))
     }
 
     private func updateQuery(_ query: String) {
         state.updateQuery(query)
         viewController.render(state: state)
-        resizePanel()
     }
 
     private func moveSelection(by offset: Int) {
@@ -356,10 +403,11 @@ final class SwitcherController {
     }
 
     private func scopedWindows() -> [WindowItem] {
-        if uncategorizedOnly { return workspaces.uncategorizedWindows(from: sourceWindows) }
+        if uncategorizedOnly { return previewCache.windows(in: nil) }
         if appOnly { return sourceWindows.filter { $0.processIdentifier == activeAppPID } }
-        if !searchAll, workspaces.isUncategorizedActive { return workspaces.uncategorizedWindows(from: sourceWindows) }
-        if !searchAll, let id = workspaces.activeID { return workspaces.windows(in: id, from: sourceWindows) }
+        if !searchAll, workspaceCycle != nil { return previewCache.windows(in: workspaceCycle?.selection) }
+        if !searchAll, workspaces.isUncategorizedActive { return previewCache.windows(in: nil) }
+        if !searchAll, let id = workspaces.activeID { return previewCache.windows(in: id) }
         return sourceWindows
     }
 
@@ -371,15 +419,24 @@ final class SwitcherController {
     }
 
     private func updateWorkspaceLabels() {
-        viewController.workspaceLabels = [:]
-        viewController.locationLabels = WindowLocation.labels(for: sourceWindows)
-        for group in workspaces.groups {
-            for window in workspaces.windows(in: group.id, from: sourceWindows) {
-                viewController.workspaceLabels[window.id] = group.name
-            }
-        }
-        for window in workspaces.uncategorizedWindows(from: sourceWindows) {
-            viewController.workspaceLabels[window.id] = "Uncategorized"
+        viewController.workspaceTabs = workspaceCycle == nil ? [] : workspaces.groups.map { group in
+            SwitcherViewController.WorkspaceTab(name: group.name, count: previewCache.windows(in: group.id).count)
+        } + [.init(name: "Uncategorized", count: previewCache.windows(in: nil).count)]
+        viewController.selectedWorkspaceIndex = workspaceCycle?.selectedIndex ?? 0
+        viewController.workspaceLabels = previewCache.labels
+        viewController.locationLabels = locationCache
+    }
+
+    private func refreshLocationsAfterPresentation() {
+        locationRefresh?.cancel()
+        guard ProcessInfo.processInfo.systemUptime - locationCacheTime > 2 else { return }
+        locationRefresh = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            guard let self, self.panel.isVisible else { return }
+            self.locationCache = WindowLocation.labels(for: self.sourceWindows)
+            self.locationCacheTime = ProcessInfo.processInfo.systemUptime
+            self.viewController.locationLabels = self.locationCache
+            self.viewController.render(state: self.state)
         }
     }
 
@@ -392,35 +449,55 @@ final class SwitcherController {
         state.present(windows: scopedWindows(), mode: mode, externalWindows: outsideSearchCandidates())
         updateWorkspaceLabels()
         state.updateQuery(query)
-        let name = workspaces.isUncategorizedActive
-            ? "Uncategorized"
-            : (workspaces.groups.first(where: { $0.id == workspaces.activeID })?.name ?? "Workspace")
+        let name = pendingWorkspaceName
         viewController.contextTitle = searchAll ? "All windows" : name
         viewController.render(state: state)
-        resizePanel()
     }
 
     private func resizePanel() {
-        let rows = max(1, min(SwitcherViewController.maximumVisibleRows, state.visibleWindows.count))
-        let queryHeight = state.mode == .searching || !state.query.isEmpty ? 44 : 0
-        let sectionHeight = state.externalSectionStart == nil ? 0 : 26
-        panel.setContentSize(NSSize(width: 520, height: CGFloat(rows * 50 + queryHeight + sectionHeight + 78)))
+        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        let frame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1000, height: 700)
+        let size = SwitcherViewController.panelSize(in: frame)
+        viewController.setPanelSize(size)
+        panel.setContentSize(size)
     }
 
     private func commitSelection() {
-        guard let selection = state.selection else {
+        let selection = state.selection
+        let pending = pendingWorkspace
+        let query = state.query
+        let wasUncategorized = uncategorizedOnly && !state.selectionIsExternal
+        // An empty query can select an empty workspace; no search result cannot.
+        guard selection != nil || (pending != nil && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) else {
             dismiss(restorePreviousApplication: true)
             return
         }
-        let wasUncategorized = uncategorizedOnly && !state.selectionIsExternal
+        var destination = pending
+        if let selection, pending != nil {
+            destination = previewCache.owners[selection.id].map(WorkspaceChoice.named) ?? .uncategorized
+        }
         dismiss(restorePreviousApplication: false)
+        if let destination {
+            if let selection { preferredWindowIDs[destination] = selection.id }
+            switch destination {
+            case .named(let id):
+                guard workspaces.groups.contains(where: { $0.id == id }) else { return }
+                if workspaces.activeID != id { workspaces.activate(id: id); return }
+            case .uncategorized:
+                if !workspaces.isUncategorizedActive { workspaces.activateUncategorized(); return }
+            }
+        }
         if wasUncategorized { workspaces.activateUncategorized() }
-        windowProvider.activate(selection)
+        if let selection {
+            focusFollower.suspendForProgrammaticActivation(settlingTime: 1.5)
+            windowProvider.activate(selection)
+        }
     }
 
     private func dismiss(restorePreviousApplication: Bool = true) {
-        shortcutMonitor.isPresenting = false
-        shortcutMonitor.capturesTyping = false
+        locationRefresh?.cancel()
+        workspaceCycle = nil
+        shortcutMonitor.endPresentation(ifGeneration: eventGeneration)
         panel.orderOut(nil)
         if restorePreviousApplication {
             applicationToRestore?.activate()

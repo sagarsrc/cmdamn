@@ -1,7 +1,9 @@
 import AppKit
 
 final class GlobalShortcutMonitor: @unchecked Sendable {
-    var onAction: (@MainActor (ShortcutAction) -> Void)?
+    var onAction: (@MainActor (ShortcutAction, UInt64) -> Void)?
+    private(set) var generation: UInt64 = 0
+    var hasActiveCycle: Bool { observedCommandCycle || observedWorkspaceCycle || observedUncategorizedCycle }
 
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
@@ -11,6 +13,9 @@ final class GlobalShortcutMonitor: @unchecked Sendable {
     private var observedCommandCycle = false
     private var observedUncategorizedCycle = false
     private var uncategorizedCycleBinding: ShortcutBinding?
+    private var workspaceCycleBinding: ShortcutBinding?
+    private var observedWorkspaceCycle = false
+    var allowsWorkspaceNavigation = false
     private var rightCommandDown = false
     private var leftCommandDown = false
     private var rightOptionDown = false
@@ -58,6 +63,8 @@ final class GlobalShortcutMonitor: @unchecked Sendable {
     }
 
     func stop() {
+        if isPresenting { deliver(.cancel) }
+        endPresentation()
         if let runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
         }
@@ -75,12 +82,14 @@ final class GlobalShortcutMonitor: @unchecked Sendable {
 
     func process(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if isPresenting { endPresentation(); deliver(.cancel) }
             moveGesture.reset()
             if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
             return Unmanaged.passUnretained(event)
         }
 
         if preferences.isRecording {
+            if isPresenting { endPresentation(); deliver(.cancel) }
             moveGesture.reset()
             return Unmanaged.passUnretained(event)
         }
@@ -115,15 +124,35 @@ final class GlobalShortcutMonitor: @unchecked Sendable {
                 rightCommandDown = false
                 leftCommandDown = false
             }
+            if observedWorkspaceCycle, let binding = workspaceCycleBinding,
+               !binding.held(in: flags, rightDown: rightCommandDown, rightOptionDown: rightOptionDown) {
+                endPresentation()
+                deliver(.workspaceModifierReleased)
+            }
             if observedUncategorizedCycle, let binding = uncategorizedCycleBinding, !binding.held(in: flags, rightDown: rightCommandDown, rightOptionDown: rightOptionDown) {
                 observedUncategorizedCycle = false
                 uncategorizedCycleBinding = nil
+                endPresentation()
                 deliver(.uncategorizedModifierReleased)
             }
             let commandReleased = observedCommandCycle && !(commandCycleBinding?.held(in: flags, rightDown: rightCommandDown, rightOptionDown: rightOptionDown) ?? commandDown)
-            if commandReleased { observedCommandCycle = false; commandCycleBinding = nil }
+            if commandReleased { endPresentation() }
             if commandReleased { deliver(.commandReleased) }
             return Unmanaged.passUnretained(event)
+        }
+
+        if isPresenting {
+            if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown {
+                deliver(.cancelWorkspaceCycleIfOutside)
+            }
+            if type == .keyDown {
+                if code == 53 { endPresentation(); deliver(.cancel); return nil }
+                if code == 36 || code == 76 { endPresentation(); deliver(.commit); return nil }
+                if allowsWorkspaceNavigation, code == 123 || code == 124 {
+                    deliver(.cycleWorkspaces(code == 123))
+                    return nil
+                }
+            }
         }
 
         // Command-comma belongs to Cmdamn only inside a held window cycle.
@@ -131,8 +160,7 @@ final class GlobalShortcutMonitor: @unchecked Sendable {
         // Command cannot commit a window while Settings is opening.
         if type == .keyDown, code == 43, isPresenting, observedCommandCycle,
            flags.intersection(ShortcutBinding.modifierMask) == .maskCommand {
-            observedCommandCycle = false
-            commandCycleBinding = nil
+            endPresentation()
             deliver(.manageWorkspaces)
             return nil
         }
@@ -164,14 +192,18 @@ final class GlobalShortcutMonitor: @unchecked Sendable {
         }
 
         if type == .keyDown, code == 50, commandDown, !optionDown, !flags.contains(.maskControl) {
+            if !observedCommandCycle { generation &+= 1 }
             observedCommandCycle = true
             commandCycleBinding = ShortcutCommand.cycleWindows.defaultBinding
+            isPresenting = true
+            capturesTyping = true
+            allowsWorkspaceNavigation = false
             deliver(.cycleApp(flags.contains(.maskShift)))
             return nil
         }
         if type == .keyDown, isPresenting {
             if code == 48 { deliver(.move(flags.contains(.maskShift) ? -1 : 1)); return nil }
-            if code == 125 || code == 126 { deliver(.move(code == 125 ? 1 : -1)); return nil }
+            if [123, 124, 125, 126].contains(code) { deliver(.move(code == 124 || code == 125 ? 1 : -1)); return nil }
             if code == 36 || code == 76 { deliver(.commit); return nil }
             if code == 49 && flags.contains(.maskControl) { deliver(.toggleScope); return nil }
             if capturesTyping {
@@ -191,14 +223,28 @@ final class GlobalShortcutMonitor: @unchecked Sendable {
         let backward = flags.contains(.maskShift)
         switch command.definition.behavior {
         case .windowCycle:
+            if !observedCommandCycle { generation &+= 1 }
             observedCommandCycle = true
             commandCycleBinding = binding
+            isPresenting = true
+            capturesTyping = true
+            allowsWorkspaceNavigation = true
             deliver(backward ? .cycleBackward : .cycleForward)
         case .workspaceCycle:
+            if !observedWorkspaceCycle { generation &+= 1 }
+            observedWorkspaceCycle = true
+            workspaceCycleBinding = binding
+            allowsWorkspaceNavigation = true
+            isPresenting = true
+            capturesTyping = true
             deliver(.cycleWorkspaces(backward))
         case .uncategorizedCycle:
+            if !observedUncategorizedCycle { generation &+= 1 }
             observedUncategorizedCycle = true
             uncategorizedCycleBinding = binding
+            isPresenting = true
+            capturesTyping = true
+            allowsWorkspaceNavigation = false
             deliver(.cycleUncategorized(backward))
         case .selectWorkspaceNumber:
             if let number = workspaceNumber(forKeyCode: code) {
@@ -211,10 +257,28 @@ final class GlobalShortcutMonitor: @unchecked Sendable {
         }
     }
 
+    func endWorkspaceCycle() {
+        observedWorkspaceCycle = false
+        workspaceCycleBinding = nil
+        allowsWorkspaceNavigation = false
+    }
+
+    func endPresentation(ifGeneration expected: UInt64? = nil) {
+        guard expected == nil || expected == generation else { return }
+        endWorkspaceCycle()
+        observedCommandCycle = false
+        commandCycleBinding = nil
+        observedUncategorizedCycle = false
+        uncategorizedCycleBinding = nil
+        isPresenting = false
+        capturesTyping = false
+    }
+
     private func deliver(_ action: ShortcutAction) {
         if let actionDelivery { actionDelivery(action); return }
+        let generation = generation
         DispatchQueue.main.async { [weak self] in
-            self?.onAction?(action)
+            self?.onAction?(action, generation)
         }
     }
 }

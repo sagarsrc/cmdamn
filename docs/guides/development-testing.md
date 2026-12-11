@@ -8,8 +8,8 @@ Option-Space opens the main window hub. It shows live windows only: Uncategorize
 
 | Default shortcut | Result |
 |---|---|
-| Command-Tab | Cycle windows in the active workspace; Shift reverses and releasing Command activates |
-| Option-Tab | Immediately switch to the next workspace in saved order, including Uncategorized; Shift reverses |
+| Command-Tab | One switcher: Tab/Shift-Tab cycles windows; Left/Right previews workspaces; Up/Down selects a window; type to search; release Command opens the selection |
+| Option-Tab | Disabled by default; workspace navigation is included in Command-Tab |
 | Right Command-1…9 / 0 | Switch directly to a named workspace / Uncategorized |
 | Double-tap Right Command, release, then 1…9 / 0 | Move the focused window to a named workspace / Uncategorized |
 | Option-Space | Open the window hub |
@@ -87,7 +87,7 @@ defaults read com.sagarsarkale.cmdamn activeWorkspace
 defaults read com.sagarsarkale.cmdamn activeUncategorized
 ```
 
-A starred named workspace is active. No named star with `activeUncategorized = 1` means Uncategorized. Workspace numbers follow saved order. Persisted activation history is not the Option-Tab order.
+A starred named workspace is active. No named star with `activeUncategorized = 1` means Uncategorized. Workspace numbers follow saved order. Workspace tabs follow saved order, including Uncategorized; activation history does not reorder them.
 
 ## Native shortcut acceptance
 
@@ -96,7 +96,7 @@ Use purpose-built native computer-use tools for app interactions and screenshots
 Check the installed bundle:
 
 - Held Command-Tab, repeated Tab, reverse cycling, release, Escape, and immediate typing.
-- Option-Tab switches immediately through named groups and Uncategorized in saved order; reverse works.
+- Hold Command-Tab, then use Left/Right to preview named workspaces and Uncategorized in saved order without activating windows. Tab/Shift-Tab and Up/Down select windows; typing searches apps and titles, retaining cross-workspace recovery results. Release Command or press Return to open the selected window exactly once. Escape or an outside click cancels. Empty workspaces can be selected with an empty query; a no-match search must not activate an unrelated window. Long VS Code paths must truncate inside the display bounds. The old default Option-Tab is disabled once on upgrade; custom shortcuts and later explicit edits survive.
 - Physical Right Command-number switches; Left Command-number reaches the foreground app with defaults. Test both Command keys separately.
 - Double-tap and release Right Command, then a bare number within 1.5 seconds moves only the focused window and briefly confirms “Moved [app name] to [workspace name]” with the destination in a highlighted badge, without taking focus. Command-Shift-3/4/5 still reaches native screenshots.
 - Command-comma remains normal in other apps; inside the hub it opens embedded Settings.
@@ -112,7 +112,7 @@ Use approved disposable fixtures for assignment tests. Do not move real user win
 - Click workspace buttons to move the selected row. Check same-workspace, empty-source, and deleted-workspace handling. Number keys outside the hub remain normal app input.
 - Drag fixtures between groups and back to Uncategorized. Verify threshold, cancellation, drop highlighting, and no source-view replacement while dragging. A click activates on release.
 - Test Command-S save, Settings navigation, and Escape back to windows. Opening Command-Tab or another switching surface must not leave overlapping panels.
-- In compact Command-Tab search, active-workspace matches come first. Matching windows outside the workspace appear under **Other workspaces**, labeled with their actual workspace or Uncategorized. Verify external results remain reachable beyond seven visible rows, local priority, no-local-match cases, clearing the query, and activation without assignment changes.
+- In compact Command-Tab search, active-workspace matches come first. Matching windows outside the workspace appear under **Other workspaces**, labeled with their actual workspace or Uncategorized. Verify external results remain reachable beyond five visible rows, local priority, no-local-match cases, clearing the query, and activation without assignment changes.
 - Rest the pointer over compact-switcher rows before invoking it. Keyboard selection must remain stable until deliberate pointer movement; verify the hover preference both ways.
 - Keep windows in one virtual workspace on different native desktops and displays. Command-Tab must retain its virtual workspace scope and show a fixed-width location column with the desktop number above the monitor name. Check an external display by name, a window spanning displays (largest intersection wins), full-screen windows, and windows assigned to multiple desktops. Verify long labels expose their full text in a tooltip and remain readable in Light and Dark appearances.
 

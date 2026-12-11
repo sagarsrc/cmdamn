@@ -12,13 +12,16 @@ extension ShortcutPreferences {
         precondition(!switchBinding.matches(code: 19, flags: .maskCommand, rightDown: true, leftDown: true, numbers: true), "Both Command keys must not be mistaken for Right Command alone")
         precondition(!preferences.binding(.moveWindow).matches(code: 29, flags: [], rightDown: false, leftDown: false, numbers: true), "Gesture bindings must never capture ordinary numbers as a chord")
         precondition(!preferences.binding(.moveWindow).matches(code: 20, flags: [.maskCommand, .maskShift], rightDown: false, leftDown: true, numbers: true), "Screenshot shortcuts must pass through")
-        let cycle = preferences.binding(.cycleWorkspaces)
+        var cycle = preferences.binding(.cycleWorkspaces)
+        precondition(!cycle.enabled, "Workspace navigation is part of Command-Tab by default")
+        cycle.enabled = true
         precondition(cycle.matches(code: 48, flags: [.maskAlternate, .maskShift], rightDown: false, leftDown: false, allowReverse: true))
         precondition(cycle.held(in: [.maskAlternate, .maskShift], rightDown: false))
         precondition(!cycle.held(in: .maskShift, rightDown: false))
         precondition(ShortcutBinding.parse("Double-tap Right Cmd, then 1–9 / 0") == preferences.binding(.moveWindow))
         precondition(ShortcutBinding.parse("Option + Tab") == cycle)
         precondition(ShortcutBinding.parse("Just Anything") == nil)
+        precondition(preferences.set(cycle, for: .cycleWorkspaces) == nil)
         precondition(preferences.set(cycle, for: .search) != nil, "Duplicate shortcut must be rejected")
         precondition(preferences.set(ShortcutBinding.parse("Cmd + Shift + 1")!, for: .switchWorkspace) != nil, "Generic screenshot chord must be rejected")
         precondition(preferences.set(ShortcutBinding.parse("Cmd + Shift + 3")!, for: .search) != nil, "Custom shortcuts must not capture native screenshots")
@@ -97,6 +100,8 @@ extension GlobalShortcutMonitor {
         precondition(route(48, flags: .maskCommand))
         monitor.isPresenting = true
         monitor.capturesTyping = true
+        precondition(route(124, flags: .maskCommand) && actions.last == .cycleWorkspaces(false), "Right previews the next workspace immediately")
+        precondition(route(123, flags: .maskCommand) && actions.last == .cycleWorkspaces(true), "Left previews the previous workspace immediately")
         precondition(route(43, flags: .maskCommand), "Held Command-Tab then comma must open Cmdamn Settings")
         precondition(actions.last == .manageWorkspaces, "Settings chord must not become search text")
         let actionCount = actions.count
@@ -132,13 +137,64 @@ extension GlobalShortcutMonitor {
         _ = route(54, flags: [], type: .flagsChanged)
         _ = route(61, flags: [], type: .flagsChanged)
         precondition(!route(18, flags: [.maskCommand, .maskControl]), "Removed compatibility chord must pass through")
-        precondition(route(48, flags: .maskAlternate))
-        precondition(actions.last == .cycleWorkspaces(false), "Option-Tab must switch workspaces")
-        precondition(route(48, flags: [.maskAlternate, .maskShift]))
-        precondition(actions.last == .cycleWorkspaces(true))
-        let workspaceCycleActionCount = actions.count
-        _ = route(58, flags: [], type: .flagsChanged)
-        precondition(actions.count == workspaceCycleActionCount, "Workspace cycling switches immediately, not again on modifier release")
+        monitor.endPresentation()
+        precondition(!route(48, flags: .maskAlternate), "Option-Tab is disabled by default")
+        precondition(route(48, flags: .maskCommand) && actions.last == .cycleForward)
+        monitor.isPresenting = true
+        monitor.allowsWorkspaceNavigation = true
+        monitor.capturesTyping = true
+        precondition(route(123, flags: .maskCommand) && actions.last == .cycleWorkspaces(true), "Left previews the previous workspace")
+        precondition(route(124, flags: .maskCommand) && actions.last == .cycleWorkspaces(false), "Right previews the next workspace")
+        precondition(route(125, flags: .maskCommand) && actions.last == .move(1), "Down selects the next window")
+        precondition(route(126, flags: .maskCommand) && actions.last == .move(-1), "Up selects the previous window")
+        precondition(route(48, flags: [.maskCommand, .maskShift]) && actions.last == .cycleBackward, "Shift-Tab reverses windows")
+        let textEvent = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!
+        textEvent.flags = .maskCommand
+        textEvent.keyboardSetUnicodeString(stringLength: 1, unicodeString: [97])
+        precondition(monitor.process(type: .keyDown, event: textEvent) == nil && actions.last == .typeText("a"), "Held Command still permits type-to-search")
+        precondition(route(51, flags: .maskCommand) && actions.last == .deleteCharacter)
+        _ = route(55, flags: [], type: .flagsChanged)
+        precondition(actions.last == .commandReleased, "Release commits the unified selection")
+        monitor.endPresentation()
+        precondition(route(48, flags: .maskCommand))
+        monitor.isPresenting = true
+        monitor.allowsWorkspaceNavigation = true
+        precondition(route(53, flags: .maskCommand) && actions.last == .cancel)
+        let cancelled = actions.count
+        _ = route(55, flags: [], type: .flagsChanged)
+        precondition(actions.count == cancelled, "Escape followed by release must not switch")
+        precondition(route(48, flags: .maskCommand))
+        monitor.isPresenting = true
+        precondition(route(36, flags: .maskCommand) && actions.last == .commit)
+        let committed = actions.count
+        _ = route(55, flags: [], type: .flagsChanged)
+        precondition(actions.count == committed, "Return followed by release must not open twice")
+        for _ in 0..<50 {
+            precondition(route(48, flags: .maskCommand))
+            let previous = monitor.generation
+            precondition(monitor.isPresenting && monitor.capturesTyping && monitor.allowsWorkspaceNavigation,
+                         "A held cycle captures arrows and typing before any UI callback runs")
+            _ = route(55, flags: [], type: .flagsChanged)
+            precondition(!monitor.isPresenting && actions.last == .commandReleased,
+                         "Release stops capture immediately, even if the UI is busy")
+            precondition(route(48, flags: .maskCommand))
+            monitor.endPresentation(ifGeneration: previous)
+            precondition(monitor.isPresenting && monitor.hasActiveCycle,
+                         "Delayed cleanup from a previous rapid switch cannot cancel the new held gesture")
+            precondition(route(124, flags: .maskCommand) && actions.last == .cycleWorkspaces(false))
+            _ = route(55, flags: [], type: .flagsChanged)
+            precondition(actions.last == .commandReleased)
+        }
+        precondition(preferences.set(ShortcutBinding.parse("Control + Tab")!, for: .cycleWorkspaces) == nil)
+        precondition(route(48, flags: .maskControl))
+        let customCycleCount = actions.count
+        _ = route(56, flags: [.maskControl, .maskShift], type: .flagsChanged)
+        _ = route(56, flags: .maskControl, type: .flagsChanged)
+        precondition(actions.count == customCycleCount, "Shift does not commit a custom workspace shortcut")
+        _ = route(59, flags: [], type: .flagsChanged)
+        precondition(actions.last == .workspaceModifierReleased)
+        monitor.endPresentation()
+        precondition(preferences.set(ShortcutCommand.cycleWorkspaces.defaultBinding, for: .cycleWorkspaces) == nil)
         precondition(!preferences.binding(.cycleUncategorized).enabled)
         precondition(preferences.set(ShortcutBinding.parse("Control + Tab")!, for: .cycleUncategorized) == nil)
         precondition(route(48, flags: .maskControl))
@@ -167,7 +223,7 @@ extension ShortcutPreferences {
         let customMove = ShortcutBinding.parse("Control + Shift + 1")!
         defaults.set(try! JSONEncoder().encode([ShortcutCommand.cycleUncategorized: old, .moveWindow: customMove]), forKey: defaultsKey)
         let migrated = ShortcutPreferences(defaults: defaults)
-        precondition(migrated.binding(.cycleWorkspaces) == old && !migrated.binding(.cycleUncategorized).enabled)
+        precondition(migrated.binding(.cycleWorkspaces) == ShortcutCommand.cycleWorkspaces.defaultBinding && !migrated.binding(.cycleUncategorized).enabled)
         precondition(migrated.binding(.moveWindow) == customMove, "Workspace cycle migration preserves unrelated bindings")
         precondition(defaults.bool(forKey: workspaceCycleMigrationKey))
         precondition(migrated.set(ShortcutBinding.parse("Control + Tab")!, for: .cycleUncategorized) == nil)
@@ -176,11 +232,24 @@ extension ShortcutPreferences {
         let customCycle = ShortcutBinding.parse("Control + W")!
         defaults.set(try! JSONEncoder().encode([ShortcutCommand.cycleUncategorized: customCycle]), forKey: defaultsKey)
         let custom = ShortcutPreferences(defaults: defaults)
-        precondition(custom.binding(.cycleUncategorized) == customCycle && custom.binding(.cycleWorkspaces) == old)
+        precondition(custom.binding(.cycleUncategorized) == customCycle && custom.binding(.cycleWorkspaces) == ShortcutCommand.cycleWorkspaces.defaultBinding)
         defaults.removePersistentDomain(forName: suite)
         defaults.set(try! JSONEncoder().encode([ShortcutCommand.cycleWindows: old, .cycleUncategorized: ShortcutCommand.cycleUncategorized.defaultBinding]), forKey: defaultsKey)
         let conflict = ShortcutPreferences(defaults: defaults)
         precondition(conflict.binding(.cycleWindows) == old && !conflict.binding(.cycleWorkspaces).enabled, "New workspace default must not steal another customized Option-Tab binding")
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set(true, forKey: workspaceCycleMigrationKey)
+        defaults.set(try! JSONEncoder().encode([ShortcutCommand.cycleWorkspaces: old]), forKey: defaultsKey)
+        let unified = ShortcutPreferences(defaults: defaults)
+        precondition(!unified.binding(.cycleWorkspaces).enabled && defaults.bool(forKey: unifiedSwitcherMigrationKey),
+                     "The shipped Option-Tab default must migrate to the unified switcher once")
+        let customWorkspaceCycle = ShortcutBinding.parse("Control + Tab")!
+        precondition(unified.set(customWorkspaceCycle, for: .cycleWorkspaces) == nil)
+        precondition(ShortcutPreferences(defaults: defaults).binding(.cycleWorkspaces) == customWorkspaceCycle,
+                     "Explicit custom workspace shortcuts must survive relaunch")
+        precondition(unified.set(old, for: .cycleWorkspaces) == nil)
+        precondition(ShortcutPreferences(defaults: defaults).binding(.cycleWorkspaces) == old,
+                     "An explicitly re-enabled Option-Tab must survive relaunch")
     }
 }
 
