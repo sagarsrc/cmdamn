@@ -14,7 +14,7 @@ So I built the switcher I wanted—and made it free for everyone.
 
 Requires **macOS 14+**. One universal download supports **Apple Silicon and Intel**.
 
-1. Download the [v0.1.0-preview.2 DMG](https://github.com/sagarsrc/cmdamn/releases/download/v0.1.0-preview.2/Cmdamn-v0.1.0-preview.2-universal.dmg).
+1. Download the [v0.1.0-preview.3 DMG](https://github.com/sagarsrc/cmdamn/releases/download/v0.1.0-preview.3/Cmdamn-v0.1.0-preview.3-universal.dmg).
 2. Open it, drag **Cmdamn** to **Applications**, and eject the disk image.
 3. Open Cmdamn and allow **Accessibility** access during setup.
 4. Press **Option-Space** to organize your windows.
@@ -28,7 +28,7 @@ Every release includes `SHA256SUMS`. To verify a download, put it beside that fi
 Download the installer, inspect it, then run it:
 
 ```sh
-curl -fL https://github.com/sagarsrc/cmdamn/releases/download/v0.1.0-preview.2/install.sh -o /tmp/cmdamn-install.sh
+curl -fL https://github.com/sagarsrc/cmdamn/releases/download/v0.1.0-preview.3/install.sh -o /tmp/cmdamn-install.sh
 less /tmp/cmdamn-install.sh
 sh /tmp/cmdamn-install.sh
 ```
@@ -96,7 +96,7 @@ For local development, `./scripts/dev-install.sh` rebuilds and launches one copy
 ## Build a release
 
 ```sh
-./scripts/build-release.sh v0.1.0-preview.2 --preview
+./scripts/build-release.sh v0.1.0-preview.3 --preview
 ```
 
 Creates a universal `.app`, `.dmg`, `.zip`, installer and `SHA256SUMS` under `dist/release/<version>/`. The DMG contains an Applications shortcut, installation instructions and the license. Version tags trigger the GitHub release workflow; pushes to main deploy the download page.

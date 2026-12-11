@@ -1,5 +1,13 @@
 A free, native macOS window switcher for people who want a window, not another lap around their apps.
 
+## New in v0.1.0-preview.3
+
+- Clearer move confirmations: “Moved [app] to [workspace]”, with a highlighted workspace badge, aligned columns and more breathing room.
+- Double-tap Right Command, release, then press a number to move the focused window to a workspace.
+- Better window discovery across native desktops, with aligned desktop and monitor details in the switcher.
+- Preserve workspace membership when sibling windows close; automatically adopt newly opened windows into the active workspace.
+- Updated download-page walkthrough.
+
 ## Install
 
 - **macOS 14+, Apple Silicon and Intel:** download the universal DMG, open it and drag Cmdamn into Applications.

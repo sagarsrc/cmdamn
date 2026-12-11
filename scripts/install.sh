@@ -3,7 +3,7 @@
 # Installs in ~/Applications without sudo. Does not alter Gatekeeper or permissions.
 set -eu
 
-version=${CMDAMN_VERSION:-v0.1.0-preview.2}
+version=${CMDAMN_VERSION:-v0.1.0-preview.3}
 destination=${CMDAMN_INSTALL_DIR:-"$HOME/Applications"}
 case "$version" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo 'Invalid CMDAMN_VERSION' >&2; exit 1 ;; esac
 case "$version" in *[!a-zA-Z0-9.-]*) echo 'Invalid CMDAMN_VERSION' >&2; exit 1 ;; esac
