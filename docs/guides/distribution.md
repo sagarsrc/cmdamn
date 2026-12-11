@@ -4,7 +4,7 @@ Cmdamn uses GitHub Pages for its download page and GitHub Releases for versioned
 
 ## Artifacts
 
-Run `scripts/build-release.sh v0.1.0-preview.3 --preview` on macOS with Swift 6.2+. The script creates a release-optimized universal binary, app icon, ad-hoc signature, ZIP and compressed DMG, then verifies the DMG and writes SHA-256 checksums. The DMG includes an Applications link and install instructions. Artifacts live in ignored `dist/release/<tag>/`.
+Run `scripts/build-release.sh v0.1.0-preview.4 --preview` on macOS with Swift 6.2+. The script creates a release-optimized universal binary, app icon, ad-hoc signature, ZIP and compressed DMG, then verifies the DMG and writes SHA-256 checksums. The DMG includes an Applications link and install instructions. Artifacts live in ignored `dist/release/<tag>/`.
 
 The preview is not notarized and will not pass a normal Developer ID Gatekeeper assessment. Document the system's per-app Open Anyway process; do not advise disabling security or removing quarantine attributes. The terminal installer downloads versioned assets and checks their hash before copying. Checksums detect corruption; they are hosted beside the files and are not an independent publisher signature.
 
