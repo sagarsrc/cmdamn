@@ -51,6 +51,15 @@ final class WorkspaceFocusFollower: NSObject {
         adoption.reset()
     }
 
+    /// A manual move changes ownership without changing window focus, so the
+    /// normal focus-identity debounce cannot discover the new scope. The caller
+    /// supplies the actual focused window it just resolved and successfully moved.
+    func focusedWindowDidMove(_ window: WindowItem, from windows: [WindowItem]) {
+        invalidatePendingObservation()
+        guard isEnabled(), store.followFocusedWindow(window, from: windows) else { return }
+        onFollow?(window)
+    }
+
     func suspendForProgrammaticActivation(settlingTime: TimeInterval = 0.8) {
         gate.suspend(until: ProcessInfo.processInfo.systemUptime + max(0, settlingTime))
         requestInFlight = false
@@ -233,5 +242,60 @@ extension WorkspaceFocusFollower {
         precondition(adoption.newArrivals(in: [first, second, third]).map(\.id) == [2], "A window missing from the prior snapshot is new even if seen earlier")
         adoption.reset()
         precondition(adoption.newArrivals(in: [first, second, third]).isEmpty, "Restart must reseed without adopting the whole catalog")
+
+        checkFocusedWindowMove()
+    }
+
+    private static func checkFocusedWindowMove() {
+        let suite = "com.sagarsarkale.cmdamn.check.focused-move.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults, observeChanges: false)
+        let source = store.create(name: "Source project")!
+        let destination = store.create(name: "Other project")!
+        let browser = WindowItem(id: 1, processIdentifier: -1, applicationName: "Browser fixture", title: "Project", lastSeenOrder: 0, sessionIdentifier: "move-check")
+        let other = WindowItem(id: 2, processIdentifier: -2, applicationName: "Other fixture", title: "Inbox", lastSeenOrder: 1, sessionIdentifier: "move-check")
+        let windows = [browser, other]
+        store.assignApp(bundleID: browser.applicationName, to: source)
+        store.activate(id: source)
+        let follower = WorkspaceFocusFollower(store: store, provider: .shared)
+        follower.isEnabled = { true }
+        let token = follower.gate.generation
+        precondition(!follower.gate.observe(browser, token: token, at: 0))
+        precondition(follower.gate.observe(browser, token: token, at: 0.35))
+        let cache = WorkspacePreviewCache()
+        func prepare() {
+            cache.prepare(windows: windows, groups: store.groups) { store.windows(in: $0, from: windows) }
+        }
+        prepare()
+        precondition(cache.windows(in: source).map(\.id) == [browser.id])
+        var activations = 0
+        var followed: UInt32?
+        store.onActivate = { _ in activations += 1 }
+        store.onActivateUncategorized = { activations += 1 }
+        follower.onFollow = { followed = $0.id }
+        precondition(store.move(browser, to: nil))
+        precondition(store.activeID == source, "Membership moves alone leave the old scope active")
+        precondition(!follower.gate.observe(browser, token: token, at: 0.7), "Unchanged focus cannot repair a membership-only move")
+        follower.focusedWindowDidMove(browser, from: windows)
+        precondition(store.activeID == nil && store.isUncategorizedActive && followed == browser.id,
+                     "Moving the focused browser to 0 must immediately select Uncategorized")
+        precondition(follower.gate.generation != token, "A move must discard pre-move focus replies")
+        prepare()
+        precondition(cache.windows(in: source).isEmpty && cache.windows(in: nil).map(\.id) == [browser.id, other.id],
+                     "Reopening the switcher must expose all Uncategorized windows with unchanged catalog identities")
+        let persisted = WorkspaceStore(defaults: defaults, observeChanges: false)
+        precondition(persisted.isUncategorizedActive && persisted.uncategorizedWindows(from: windows).count == 2,
+                     "The move's scope and app-rule exclusion must survive reload")
+        precondition(store.move(browser, to: destination))
+        follower.focusedWindowDidMove(browser, from: windows)
+        precondition(store.activeID == destination && !store.isUncategorizedActive,
+                     "Moving the same focused window to a named workspace must follow its new owner")
+        follower.isEnabled = { false }
+        followed = nil
+        precondition(store.move(browser, to: nil))
+        follower.focusedWindowDidMove(browser, from: windows)
+        precondition(store.activeID == destination && followed == nil, "Disabled focus following must preserve scope after a move")
+        precondition(activations == 0, "Following a moved window must never raise other windows")
     }
 }

@@ -1,5 +1,10 @@
 A free, native macOS window switcher for people who want a window, not another lap around their apps.
 
+## New in v0.1.0-preview.5
+
+- Fixed Command-Tab staying in the previous workspace after moving the focused window with double-tap Right Command and a number. With focus following enabled, moving to 0 immediately scopes the switcher to Uncategorized; moving to a named workspace follows that destination.
+- Added regression checks for unchanged focus, refreshed switcher membership, automatic app-rule exclusions, persistence, and disabled focus following.
+
 ## New in v0.1.0-preview.4
 
 - One Command-Tab switcher for windows and workspaces: Tab/Shift-Tab cycles windows, Left/Right previews workspaces, Up/Down selects a window, and typing searches. Release Command to open; Escape cancels. The old default Option-Tab binding is disabled, with custom shortcuts preserved.

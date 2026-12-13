@@ -289,6 +289,7 @@ final class SwitcherController {
                 return
             }
             if self.workspaces.move(window, to: target) {
+                self.focusFollower.focusedWindowDidMove(window, from: self.windowProvider.cachedWindows)
                 let name = self.workspaces.groups.first(where: { $0.id == target })?.name ?? "Uncategorized"
                 self.assignmentFeedback.showMove(applicationName: window.applicationName, workspaceName: name)
             }
