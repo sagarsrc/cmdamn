@@ -16,7 +16,7 @@ Option-Space opens the main window hub. It shows live windows only: Uncategorize
 
 Standalone search and a separate Uncategorized-window cycle are optional commands, disabled by default. Settings → Shortcuts uses grouped shortcut recorder capsules with inline clear buttons and Restore Defaults. Existing custom bindings can differ from defaults; inspect the installed settings before testing.
 
-Within the hub, Up/Down selects a window and Tab or Left/Right changes sides. Return opens the selected window. When selecting rows, pressing **1–9 moves the selected window immediately** to that workspace; **0 unassigns it**. Selection advances within the source list. Command-Z undoes the last move, and Command-S saves the layout. There is no destination-picker step or per-row Move menu. Search text remains text while the search field has focus; use Down or Tab to resume row selection.
+Within the hub, Up/Down selects a window, continuing between panes at their shared boundary. Tab or Left/Right changes sides. Option-Up/Down jumps between workspace groups, including empty workspaces, and scrolls the selection into view without activating a workspace. Return opens the selected window. When selecting rows, pressing **1–9 moves the selected window immediately** to that workspace; **0 unassigns it**. Selection advances within the source list. Command-Z undoes the last move, and Command-S saves the layout. There is no destination-picker step or per-row Move menu. Search text remains text while the search field has focus; use Down or Tab to resume row selection.
 
 ## What verification proves
 

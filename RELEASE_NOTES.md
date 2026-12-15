@@ -1,5 +1,11 @@
 A free, native macOS window switcher for people who want a window, not another lap around their apps.
 
+## New in v0.1.0-preview.6
+
+- Improved Option-Space keyboard navigation: Up/Down continues between panes, and Option-Up/Down jumps between workspace groups, including empty workspaces, while keeping the selection visible. Browsing does not activate a workspace.
+- Replaced the wide workspace rename focus ring with a compact field and thin outline. Long names truncate and remain available in tooltips.
+- Added regression checks for pane boundaries, empty workspace navigation, and selection retention during refresh.
+
 ## New in v0.1.0-preview.5
 
 - Fixed Command-Tab staying in the previous workspace after moving the focused window with double-tap Right Command and a number. With focus following enabled, moving to 0 immediately scopes the switcher to Uncategorized; moving to a named workspace follows that destination.

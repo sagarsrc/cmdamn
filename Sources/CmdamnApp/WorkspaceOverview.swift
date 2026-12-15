@@ -253,6 +253,7 @@ private final class WorkspaceOverviewViewController: NSViewController, NSSearchF
     private var allGroups: [OverviewGroup] = []
     private var visibleGroups: [OverviewGroup] = []
     private var rowViews: [UInt32: OverviewWindowRow] = [:]
+    private var workspaceTargets: [OverviewDropTarget] = []
     private var moveButtons: [NSButton] = []
     private var keyboardState = OverviewKeyboardState()
 
@@ -291,8 +292,8 @@ private final class WorkspaceOverviewViewController: NSViewController, NSSearchF
         header.insertArrangedSubview(save, at: 2)
         header.insertArrangedSubview(add, at: 3)
         let hint = NSStackView(views: [
-            keyHint(["↑", "↓"], "Select window", help: "Press Up or Down to select a window."),
-            keyHint(["Tab ⇥"], "Switch pane", help: "Press Tab to switch between Uncategorized and Workspaces."),
+            keyHint(["↑", "↓"], "Select window", help: "Press Up or Down to select windows across panes. Option-Up/Down jumps between workspaces."),
+            keyHint(["⌥↑", "⌥↓"], "Browse workspaces", help: "Option-Up/Down jumps between workspace groups. Tab or Left/Right switches panes."),
             keyHint(["Return ↩"], "Open window", help: "Press Return to focus the selected window."),
             keyHint(["1–9"], "Move to workspace", help: "Press a workspace’s number to move the selected window there."),
             keyHint(["0"], "Unassign", help: "Press zero to move the selected window to Uncategorized."),
@@ -401,7 +402,8 @@ private final class WorkspaceOverviewViewController: NSViewController, NSSearchF
         keyboardState.update(uncategorized: visibleGroups.first?.windows.map(\.id) ?? [],
                              categorized: visibleGroups.dropFirst().flatMap { $0.windows.map(\.id) },
                              destinations: allGroups.compactMap(\.id),
-                             activeDestination: allGroups.first { $0.isActive && $0.id != nil }?.id)
+                             activeDestination: allGroups.first { $0.isActive && $0.id != nil }?.id,
+                             workspaceWindows: visibleGroups.dropFirst().map { $0.windows.map(\.id) })
         // New searches begin with unassigned matches. Ordinary refreshes and
         // moves keep the source pane, including an empty source after sorting.
         if preferFirstResult {
@@ -410,6 +412,7 @@ private final class WorkspaceOverviewViewController: NSViewController, NSSearchF
         let leftOffset = leftScroll.contentView.bounds.origin
         let rightOffset = rightScroll.contentView.bounds.origin
         rowViews.removeAll()
+        workspaceTargets.removeAll()
         for stack in [leftHeader, rightHeader, leftStack, rightStack, moveBar] { clear(stack) }
         moveButtons.removeAll()
         workspaceNameFields.removeAll()
@@ -433,6 +436,7 @@ private final class WorkspaceOverviewViewController: NSViewController, NSSearchF
                 divider.widthAnchor.constraint(equalTo: rightStack.widthAnchor).isActive = true
             }
             let target = OverviewDropTarget()
+            workspaceTargets.append(target)
             target.drawsSurface = false
             target.active = group.isActive
             target.onValidate = { [weak self] payload in self?.onValidate?(payload, group.id) == true }
@@ -545,6 +549,11 @@ private final class WorkspaceOverviewViewController: NSViewController, NSSearchF
             else if let id = keyboardState.destinationID, let group = allGroups.first(where: { $0.id == id }) { move(number: group.number) }
             return true
         }
+        if flags == .option && [125, 126].contains(event.keyCode) {
+            keyboardState.moveWorkspace(by: event.keyCode == 125 ? 1 : -1)
+            updateSelection(scroll: true)
+            return true
+        }
         guard flags.isEmpty || (flags == .shift && event.keyCode == 48) else { return false }
         switch event.keyCode {
         case 125: keyboardState.moveSelection(by: 1)
@@ -578,11 +587,18 @@ private final class WorkspaceOverviewViewController: NSViewController, NSSearchF
 
     private func updateSelection(scroll: Bool) {
         for (id, row) in rowViews { row.selected = id == keyboardState.selectedWindowID }
+        for (index, target) in workspaceTargets.enumerated() {
+            target.destination = keyboardState.selectedWindowID == nil && keyboardState.selectedWorkspaceIndex == index
+        }
         let source = visibleGroups.first { $0.windows.contains { $0.id == keyboardState.selectedWindowID } }
         for button in moveButtons { button.isEnabled = selectedItem != nil && button.tag != source?.number }
         if scroll, let id = keyboardState.selectedWindowID, let row = rowViews[id] {
             view.layoutSubtreeIfNeeded()
             row.scrollToVisible(row.bounds.insetBy(dx: 0, dy: -8))
+        } else if scroll, let index = keyboardState.selectedWorkspaceIndex, workspaceTargets.indices.contains(index) {
+            view.layoutSubtreeIfNeeded()
+            let target = workspaceTargets[index]
+            target.scrollToVisible(target.bounds)
         }
     }
 
@@ -867,6 +883,7 @@ final class WorkspaceOverviewController {
 private final class WorkspaceNameField: NSTextField, NSTextFieldDelegate {
     var onRename: ((String) -> Void)?
     private var originalName: String
+    private var editingName = false
     init(name: String) {
         originalName = name
         super.init(frame: .zero)
@@ -875,15 +892,38 @@ private final class WorkspaceNameField: NSTextField, NSTextFieldDelegate {
         drawsBackground = false
         font = .systemFont(ofSize: 14, weight: .semibold)
         textColor = .labelColor
-        focusRingType = .default
+        focusRingType = .none
+        wantsLayer = true
+        layer?.cornerRadius = 4
+        layer?.borderWidth = 1
+        usesSingleLineMode = true
+        lineBreakMode = .byTruncatingTail
+        setContentHuggingPriority(.defaultHigh, for: .horizontal)
         delegate = self
-        toolTip = "Click to rename. Return saves; Escape cancels."
+        toolTip = "\(name) — Click to rename. Return saves; Escape cancels."
         setAccessibilityLabel("Workspace name: \(name)")
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         widthAnchor.constraint(greaterThanOrEqualToConstant: 70).isActive = true
+        updateEditingAppearance()
     }
     required init?(coder: NSCoder) { nil }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateEditingAppearance()
+    }
+    private func updateEditingAppearance() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderColor = (editingName ? NativeTheme.accent : NSColor.clear).cgColor
+            layer?.backgroundColor = (editingName ? NativeTheme.hover : NSColor.clear).cgColor
+        }
+    }
+    func controlTextDidBeginEditing(_ notification: Notification) {
+        editingName = true
+        updateEditingAppearance()
+    }
     func controlTextDidEndEditing(_ notification: Notification) {
+        editingName = false
+        updateEditingAppearance()
         let value = stringValue
         guard value != originalName else { return }
         // Finish the field editor callback before rebuilding the group header.
