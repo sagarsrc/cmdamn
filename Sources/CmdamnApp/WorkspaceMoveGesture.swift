@@ -1,6 +1,7 @@
 import CoreGraphics
 
-/// Two complete, unchorded Right Command taps, followed by one bare number.
+/// Two Right Command taps followed by a number. The number may overlap the
+/// second press so fast input cannot fall through to workspace switching.
 /// Event timestamps make timeouts independent of the main run loop.
 struct WorkspaceMoveGesture {
     enum Result: Equatable {
@@ -18,6 +19,12 @@ struct WorkspaceMoveGesture {
 
     mutating func process(type: CGEventType, code: Int64, flags: CGEventFlags, time: Double) -> Result {
         let modifiers = flags.intersection(ShortcutBinding.modifierMask)
+        if type == .keyDown, modifiers == .maskCommand, secondTap,
+           let down = pressedAt, time >= down, time - down <= Self.tapDuration,
+           let number = workspaceNumber(forKeyCode: code) {
+            reset()
+            return .move(number)
+        }
         if let deadline = armedUntil {
             if time > deadline { reset() }
             else if type == .keyDown {

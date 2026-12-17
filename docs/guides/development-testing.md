@@ -98,7 +98,7 @@ Check the installed bundle:
 - Held Command-Tab, repeated Tab, reverse cycling, release, Escape, and immediate typing.
 - Hold Command-Tab, then use Left/Right to preview named workspaces and Uncategorized in saved order without activating windows. Tab/Shift-Tab and Up/Down select windows; typing searches apps and titles, retaining cross-workspace recovery results. Release Command or press Return to open the selected window exactly once. Escape or an outside click cancels. Empty workspaces can be selected with an empty query; a no-match search must not activate an unrelated window. Long VS Code paths must truncate inside the display bounds. The old default Option-Tab is disabled once on upgrade; custom shortcuts and later explicit edits survive.
 - Physical Right Command-number switches; Left Command-number reaches the foreground app with defaults. Test both Command keys separately.
-- Double-tap and release Right Command, then a bare number within 1.5 seconds moves only the focused window and briefly confirms “Moved [app name] to [workspace name]” with the destination in a highlighted badge, without taking focus. Command-Shift-3/4/5 still reaches native screenshots.
+- Double-tap and release Right Command, then a bare number within 1.5 seconds moves only the focused window and briefly confirms “Moved [app name] to [workspace name]” with the destination in a highlighted badge, without taking focus. Also check fast input where the number overlaps the second tap: it must move without switching workspaces or raising another window. Command-Shift-3/4/5 still reaches native screenshots.
 - Command-comma remains normal in other apps; inside the hub it opens embedded Settings.
 - A recorded shortcut applies immediately, survives restart, rejects conflicts, and can be disabled. Escape cancels recording.
 
@@ -147,6 +147,8 @@ A real launch test requires authorization for the specific project. Observe the 
 Before release, test small/scaled displays, multiple monitors, native Spaces/full-screen windows, contrast/reduced motion, VoiceOver, non-US layouts/IME, many windows, and an unresponsive app. Record failed activation and cancellation-focus behavior.
 
 When removed windows return, inspect an explicit automatic app rule. Individual unassignment must retain its opt-out across restart; stopping auto-add preserves current individual assignments. When CLI scope changes without window activation, check the running GUI and whether distributed notifications were blocked by sandboxing. Neither persisted state nor a visible permission toggle proves AX activation.
+
+Automatic adoption must remember previously observed catalog identities across temporary discovery gaps. A removed window must not be adopted back when focused, including a removal made before the follower's first sample of that window. Model checks cover these cases with isolated fixtures and verify the next preview moves the row to Uncategorized without changing catalog identities.
 
 ## Recording evidence
 

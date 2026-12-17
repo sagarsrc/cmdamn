@@ -85,6 +85,9 @@ final class WorkspaceStore: NSObject {
     private let defaults: UserDefaults
     private let broadcasts: Bool
     private let instanceID = UUID().uuidString
+    // Automatic adoption is session-only. Remember explicit removals even when
+    // the focus follower has not sampled that window yet; restart seeds anew.
+    private var adoptionOptOuts: [WorkspaceMember] = []
 
     private static let resetBackupKey = "workspaceResetBackup.v1"
     private static let savedLayoutsKey = "workspaceLayouts.v1"
@@ -319,6 +322,7 @@ final class WorkspaceStore: NSObject {
 
     func unassign(_ window: WindowItem, from id: UUID) {
         guard let index = groups.firstIndex(where: { $0.id == id }) else { return }
+        preventAutomaticAdoption(of: window)
         removeMembership(window, at: index)
         save()
     }
@@ -328,6 +332,7 @@ final class WorkspaceStore: NSObject {
     @discardableResult
     func move(_ window: WindowItem, to id: UUID?) -> Bool {
         if let id, !groups.contains(where: { $0.id == id }) { return false }
+        if id == nil { preventAutomaticAdoption(of: window) }
         for index in groups.indices where groups[index].id != id {
             removeMembership(window, at: index)
         }
@@ -338,6 +343,19 @@ final class WorkspaceStore: NSObject {
         }
         save()
         return true
+    }
+
+    func allowsAutomaticAdoption(of window: WindowItem) -> Bool {
+        !adoptionOptOuts.contains { excludes($0, window: window) }
+            && !groups.contains { group in
+                group.excludedMembers.contains { excludes($0, window: window) }
+            }
+    }
+
+    private func preventAutomaticAdoption(of window: WindowItem) {
+        let member = identity(window)
+        adoptionOptOuts.removeAll { sameWindow($0, member) }
+        adoptionOptOuts.append(member)
     }
 
     func removeUnavailableMember(_ member: WorkspaceMember, from id: UUID) {

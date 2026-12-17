@@ -130,10 +130,12 @@ final class WorkspaceFocusFollower: NSObject {
     private func adoptIfNew(_ window: WindowItem, from windows: [WindowItem]) -> Bool {
         let arrivals = adoption.newArrivals(in: windows)
         guard arrivals.contains(where: { $0.id == window.id }),
+              store.allowsAutomaticAdoption(of: window),
               let activeID = store.activeID,
               store.groups.contains(where: { $0.id == activeID }) else { return false }
         let adopted = arrivals.filter {
             $0.processIdentifier == window.processIdentifier
+                && store.allowsAutomaticAdoption(of: $0)
                 && store.owner(of: $0, excluding: nil, from: windows) == nil
         }
         guard !adopted.isEmpty else { return false }
@@ -146,21 +148,6 @@ final class WorkspaceFocusFollower: NSObject {
         pollingTask?.cancel()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
-}
-
-/// Tracks which catalog windows have already been observed so a just-opened
-/// window can be told apart from an existing one being focused. The first
-/// snapshot after launch/restart only seeds; it never reports arrivals.
-private struct NewWindowAdoption {
-    private var known: Set<UInt32>?
-
-    mutating func newArrivals(in windows: [WindowItem]) -> [WindowItem] {
-        defer { known = Set(windows.map(\.id)) }
-        guard let known else { return [] }
-        return windows.filter { !known.contains($0.id) }
-    }
-
-    mutating func reset() { known = nil }
 }
 
 /// Two consecutive observations debounce activation transitions. A generation
@@ -239,11 +226,49 @@ extension WorkspaceFocusFollower {
         precondition(adoption.newArrivals(in: [first, second]).isEmpty, "An unchanged catalog must not report arrivals")
         precondition(adoption.newArrivals(in: [first, second, third]).map(\.id) == [3], "Only the just-appeared window may be adopted")
         precondition(adoption.newArrivals(in: [first, third]).isEmpty, "A departed window must not resurface as new while siblings persist")
-        precondition(adoption.newArrivals(in: [first, second, third]).map(\.id) == [2], "A window missing from the prior snapshot is new even if seen earlier")
+        precondition(adoption.newArrivals(in: [first, second, third]).isEmpty, "A temporary catalog gap must not make an existing window eligible for adoption")
         adoption.reset()
         precondition(adoption.newArrivals(in: [first, second, third]).isEmpty, "Restart must reseed without adopting the whole catalog")
 
         checkFocusedWindowMove()
+        checkRemovedWindowAdoption()
+    }
+
+    private static func checkRemovedWindowAdoption() {
+        let suite = "com.sagarsarkale.cmdamn.check.adoption.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = WorkspaceStore(defaults: defaults, observeChanges: false)
+        let group = store.create(name: "Project")!
+        let first = WindowItem(id: 1, processIdentifier: -1, applicationName: "Fixture", title: "First", lastSeenOrder: 0, sessionIdentifier: "adoption-check")
+        let removed = WindowItem(id: 2, processIdentifier: -1, applicationName: "Fixture", title: "Removed", lastSeenOrder: 1, sessionIdentifier: "adoption-check")
+        let fresh = WindowItem(id: 3, processIdentifier: -1, applicationName: "Fixture", title: "New", lastSeenOrder: 2, sessionIdentifier: "adoption-check")
+        let follower = WorkspaceFocusFollower(store: store, provider: .shared)
+        let cache = WorkspacePreviewCache()
+        func prepare(_ windows: [WindowItem]) {
+            cache.prepare(windows: windows, groups: store.groups) { store.windows(in: $0, from: windows) }
+        }
+        store.move(removed, to: group)
+        prepare([first, removed])
+        precondition(!follower.adoptIfNew(first, from: [first]))
+        store.unassign(removed, from: group)
+        prepare([first, removed])
+        precondition(cache.windows(in: group).isEmpty && cache.windows(in: nil).count == 2,
+                     "Removing a member must invalidate previews with unchanged window identities")
+        precondition(!follower.adoptIfNew(removed, from: [first, removed]),
+                     "A removal before the first focus sample must not be adopted back")
+        precondition(!follower.adoptIfNew(first, from: [first]))
+        precondition(!follower.adoptIfNew(removed, from: [first, removed]),
+                     "A catalog gap must not recapture a removed window")
+        precondition(follower.adoptIfNew(fresh, from: [first, removed, fresh]),
+                     "A genuinely new window must still join the active workspace")
+        precondition(store.windows(in: group, from: [first, removed, fresh]).map(\.id) == [fresh.id])
+        store.move(fresh, to: nil)
+        precondition(!store.allowsAutomaticAdoption(of: fresh), "Moving to Uncategorized must prevent adoption")
+        store.assignApp(bundleID: first.applicationName, to: group)
+        store.unassign(first, from: group)
+        let reloaded = WorkspaceStore(defaults: defaults, observeChanges: false)
+        precondition(!reloaded.allowsAutomaticAdoption(of: first), "Persisted rule exclusions must prevent adoption")
     }
 
     private static func checkFocusedWindowMove() {

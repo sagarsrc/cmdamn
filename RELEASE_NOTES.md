@@ -1,5 +1,11 @@
 A free, native macOS window switcher for people who want a window, not another lap around their apps.
 
+## New in v0.1.0-preview.7
+
+- Fixed removed windows being automatically assigned back after temporary window-discovery gaps. Automatic adoption now remembers previously seen windows and respects explicit removals and app-rule exclusions.
+- Fixed fast double-tap Right Command moves switching workspaces when the number overlaps the second tap. Both released and overlapping number input now move the focused window.
+- Added regression checks for removal, refreshed previews, discovery gaps, and overlapping move-shortcut input.
+
 ## New in v0.1.0-preview.6
 
 - Improved Option-Space keyboard navigation: Up/Down continues between panes, and Option-Up/Down jumps between workspace groups, including empty workspaces, while keeping the selection visible. Browsing does not activate a workspace.

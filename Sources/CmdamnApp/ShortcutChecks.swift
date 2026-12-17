@@ -323,6 +323,19 @@ extension GlobalShortcutMonitor {
             precondition(!route(code), "Only one destination is captured")
         }
         precondition(!route(18, [.maskCommand, .maskAlternate]), "Former move chord must reach apps")
+        for (code, number): (CGKeyCode, Int) in [(18, 1), (29, 0)] {
+            tap()
+            route(54, .maskCommand, .flagsChanged)
+            let count = actions.count
+            precondition(route(code, .maskCommand))
+            precondition(actions.count == count + 1 && actions.last == .moveFocusedWindowToWorkspaceNumber(number),
+                         "A destination overlapping the second tap must move, never switch workspaces")
+            precondition(route(code, .maskCommand), "Overlapping destination repeats must be swallowed")
+            route(54, [], .flagsChanged)
+            precondition(route(code, [], .keyUp))
+            precondition(actions.count == count + 1, "Releasing the second tap must not trigger another action")
+            precondition(!route(code), "A completed move must leave ordinary digits alone")
+        }
         tap(); precondition(!route(18), "Single tap must leave numbers alone")
         tap(55); tap(55); precondition(!route(18), "Left Command must not arm moves")
         arm(); precondition(!route(18, advance: 1.6), "Armed gesture expires")

@@ -19,6 +19,16 @@ let windows = [
     WindowItem(id: 3, processIdentifier: 30, applicationName: "Notes", title: "Release checklist", lastSeenOrder: 2),
 ]
 
+var adoption = NewWindowAdoption()
+check(adoption.newArrivals(in: Array(windows.prefix(2))).isEmpty, "adoption seeds existing windows")
+check(adoption.newArrivals(in: windows).map(\.id) == [3], "adoption detects new identities")
+check(adoption.newArrivals(in: []).isEmpty, "empty discovery does not create arrivals")
+check(adoption.newArrivals(in: windows.reversed()).isEmpty, "catalog gaps and recency changes do not re-adopt windows")
+let newSessionWindow = WindowItem(id: 3, processIdentifier: 30, applicationName: "Notes", title: "Release checklist", lastSeenOrder: 0, sessionIdentifier: "new-session")
+check(adoption.newArrivals(in: windows + [newSessionWindow]).map(\.sessionIdentifier) == ["new-session"], "adoption distinguishes catalog sessions")
+adoption.reset()
+check(adoption.newArrivals(in: windows).isEmpty, "restarted adoption reseeds existing windows")
+
 var state = SwitcherState()
 state.present(windows: windows, mode: .cycling)
 check(state.selection?.id == 2, "cycling selects the previously used window")
