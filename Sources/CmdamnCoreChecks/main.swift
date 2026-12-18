@@ -58,17 +58,68 @@ check(state.selection == nil, "navigation through empty results is safe")
 state.updateQuery("")
 check(state.visibleWindows == windows, "clearing a cycle search restores its scoped snapshot")
 
-// Typed workspace search must offer recovery matches without allowing a
-// stronger outside match to displace any current-workspace result.
-let localWeak = WindowItem(id: 51, processIdentifier: 50, applicationName: "Editor", title: "Product launch notes", lastSeenOrder: 0)
+// Local priority applies only to actual keyword matches. Scattered fuzzy
+// letters must not hide the best matching window in another workspace.
+check(KeywordMatcher.score(query: "plan", applicationName: "Editor", title: "Product launch notes") == nil,
+      "scattered letters do not satisfy a keyword")
+check(KeywordMatcher.score(query: "  SWIFT\tterminal\n", applicationName: "Terminal", title: "cmdamn — swift") != nil,
+      "keywords match across app and title in either order with arbitrary whitespace")
+check(KeywordMatcher.score(query: "resume editor", applicationName: "Editor", title: "Résumé") != nil,
+      "keyword search folds case and diacritics")
+check(KeywordMatcher.score(query: "swift missing", applicationName: "Terminal", title: "cmdamn — swift") == nil,
+      "every keyword must match")
+check(KeywordMatcher.score(query: "term", applicationName: "Terminal", title: "Build") != nil,
+      "partial words remain direct keyword matches")
+check(KeywordMatcher.fuzzyScore(query: "sft trm", applicationName: "Terminal", title: "cmdamn — swift") != nil,
+      "fuzzy abbreviations match multiple keywords in either order across fields")
+check(KeywordMatcher.fuzzyScore(query: "sft xyz", applicationName: "Terminal", title: "cmdamn — swift") == nil,
+      "fuzzy search still requires every keyword")
+for query in ["terimnal", "termnal", "termxinal", "termimal", "terim"] {
+    check(KeywordMatcher.fuzzyScore(query: query, applicationName: "Terminal", title: "Build") != nil,
+          "typo search handles swapped, missing, extra, and wrong letters, including incomplete typing: \(query)")
+}
+check(KeywordMatcher.fuzzyScore(query: "chorme reserach", applicationName: "Chrome", title: "Research notes") != nil,
+      "multiple misspelled keywords match across app and title")
+let typoWindow = WindowItem(id: 55, processIdentifier: 60, applicationName: "Chrome", title: "Research notes", lastSeenOrder: 4)
+state.present(windows: [windows[1]], mode: .cycling, externalWindows: [typoWindow])
+state.updateQuery("chorme reserach")
+check(state.selection == typoWindow && state.selectionIsExternal && state.externalSectionStart == 0,
+      "misspelled search highlights the matching window in another workspace")
+state.updateQuery("chorme xyz")
+check(state.selection == nil, "typo tolerance must not select a window when another keyword has no match")
+let scatteredLocal = WindowItem(id: 50, processIdentifier: 50, applicationName: "Editor", title: "Product launch notes", lastSeenOrder: 0)
+let localWeak = WindowItem(id: 51, processIdentifier: 50, applicationName: "Editor", title: "Product plan launch notes", lastSeenOrder: 0)
 let localStrong = WindowItem(id: 52, processIdentifier: 50, applicationName: "Editor", title: "plan backlog", lastSeenOrder: 1)
 let outsideStrong = WindowItem(id: 53, processIdentifier: 60, applicationName: "Editor", title: "plan", lastSeenOrder: 2)
-let outsideWeak = WindowItem(id: 54, processIdentifier: 60, applicationName: "Editor", title: "Product launch notes", lastSeenOrder: 3)
-check(FuzzyMatcher.score(query: "plan", candidate: outsideStrong.title)! > FuzzyMatcher.score(query: "plan", candidate: localStrong.title)!, "outside fixture must have a stronger fuzzy score than local fixtures")
+let outsideWeak = WindowItem(id: 54, processIdentifier: 60, applicationName: "Editor", title: "Product plan launch notes", lastSeenOrder: 3)
+check(KeywordMatcher.score(query: "plan", applicationName: outsideStrong.applicationName, title: outsideStrong.title)!
+      > KeywordMatcher.score(query: "plan", applicationName: localStrong.applicationName, title: localStrong.title)!,
+      "outside fixture must have a stronger keyword score than local fixtures")
+state.present(windows: [scatteredLocal], mode: .cycling, externalWindows: [outsideWeak, outsideStrong])
+state.updateQuery("plan")
+check(state.selection == outsideStrong && state.selectionIsExternal && state.externalSectionStart == 1
+      && state.visibleWindows == [scatteredLocal, outsideStrong, outsideWeak],
+      "best external keyword match is highlighted above a local fuzzy hit while keeping both sections")
+state.updateQuery("editor plan")
+check(state.selection == outsideStrong && state.visibleWindows == [scatteredLocal, outsideStrong, outsideWeak],
+      "app and title keywords rank across all workspaces")
+state.present(windows: [windows[1]], mode: .cycling, externalWindows: [windows[0]])
+state.updateQuery("trm sft")
+check(state.selection == windows[1] && !state.selectionIsExternal,
+      "fuzzy-only keyword matches remain selectable in the current workspace")
+state.present(windows: [windows[0]], mode: .cycling, externalWindows: [windows[1]])
+state.updateQuery("sft trm")
+check(state.selection == windows[1] && state.selectionIsExternal && state.externalSectionStart == 0,
+      "fuzzy-only keyword matches are recovered from other workspaces")
+state.present(windows: [scatteredLocal], mode: .cycling, externalWindows: [outsideStrong])
+state.updateQuery("pln")
+check(state.selection == scatteredLocal && state.externalSectionStart == 1,
+      "current workspace retains preference when both sections only have fuzzy matches")
 state.present(windows: [localWeak, localStrong], mode: .cycling, externalWindows: [outsideWeak, outsideStrong])
 check(state.visibleWindows == [localWeak, localStrong] && state.externalSectionStart == nil, "outside windows must stay hidden before typing")
 state.updateQuery("plan")
-check(state.visibleWindows == [localStrong, localWeak, outsideStrong, outsideWeak], "local matches precede higher-scoring external matches with fuzzy ranking inside both sections")
+check(state.visibleWindows == [localStrong, localWeak, outsideStrong, outsideWeak] && state.selection == localStrong,
+      "local keyword matches are highlighted ahead of stronger external matches, with ranking inside both sections")
 check(state.externalSectionStart == 2 && state.mode == .cycling, "typed cycle must retain release-to-focus mode and expose section boundary")
 state.moveSelection(by: 2)
 check(state.selection == outsideStrong && state.selectionIsExternal, "keyboard cycling must reach external matches")
@@ -99,7 +150,7 @@ state.updateQuery("plan")
 check(state.visibleWindows == [localStrong, outsideStrong, sameRuntimeOtherProcess] && state.externalSectionStart == 1, "deduplicate runtime ID plus PID while retaining distinct same-ID processes")
 state.present(windows: [outsideStrong, localWeak], mode: .searching)
 state.updateQuery("plan")
-check(state.externalSectionStart == nil && state.visibleWindows == [outsideStrong, localWeak], "global search must use one fuzzy-ranked section and clear prior outside context")
+check(state.externalSectionStart == nil && state.visibleWindows == [outsideStrong, localWeak], "global search must use one keyword-ranked section and clear prior outside context")
 
 let firstActivation = WorkspaceActivation.sequence(windows: [windows[1], windows[2]], preferredID: nil)
 check(firstActivation.map(\.id) == [3, 2], "the current MRU workspace window must be raised last")

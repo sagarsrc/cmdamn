@@ -23,7 +23,7 @@ Within the hub, Up/Down selects a window, continuing between panes at their shar
 | Layer | Command or method | Coverage |
 |---|---|---|
 | Compile | `swift build --product cmdamn` | Swift compilation and linking |
-| Core behavior | `swift run cmdamn-core-check` | Fuzzy search, selection, ordering, cycling, and cross-workspace results |
+| Core behavior | `swift run cmdamn-core-check` | Keyword search, selection, ordering, cycling, and cross-workspace results |
 | App/model checks | `.build/debug/cmdamn workspace self-check` | Isolated persistence, ownership, shortcuts/routing, hub selection, layouts/reset, JSON configuration, focus following, and Code launch arguments |
 | Patch hygiene | `git diff --check` | Whitespace errors in tracked changes |
 | Development install | `./scripts/dev-install.sh` | Bundle construction, stable signing requirement, signature verification, and one running process |
@@ -112,7 +112,7 @@ Use approved disposable fixtures for assignment tests. Do not move real user win
 - Click workspace buttons to move the selected row. Check same-workspace, empty-source, and deleted-workspace handling. Number keys outside the hub remain normal app input.
 - Drag fixtures between groups and back to Uncategorized. Verify threshold, cancellation, drop highlighting, and no source-view replacement while dragging. A click activates on release.
 - Test Command-S save, Settings navigation, and Escape back to windows. Opening Command-Tab or another switching surface must not leave overlapping panels.
-- In compact Command-Tab search, active-workspace matches come first. Matching windows outside the workspace appear under **Other workspaces**, labeled with their actual workspace or Uncategorized. Verify external results remain reachable beyond five visible rows, local priority, no-local-match cases, clearing the query, and activation without assignment changes.
+- In compact Command-Tab search, every whitespace-separated keyword must appear in the app name or title, in any order, ignoring case and accents. Partial words match directly; fuzzy abbreviations and misspellings remain available as fallback results. Typo matching allows swapped, missing, extra, and wrong letters, including while typing part of a word. Direct keyword matches rank above fuzzy-only matches. Select the best local direct match when present, otherwise the best external direct match; prefer the current workspace when both sections only have fuzzy matches. Matching windows outside the workspace retain the **Other workspaces** separator, labeled with their actual workspace or Uncategorized. Verify external results remain reachable beyond five visible rows, local priority, multi-keyword queries across app/title, no-local-match cases, clearing the query, and activation without assignment changes.
 - Rest the pointer over compact-switcher rows before invoking it. Keyboard selection must remain stable until deliberate pointer movement; verify the hover preference both ways.
 - Keep windows in one virtual workspace on different native desktops and displays. Command-Tab must retain its virtual workspace scope and show a fixed-width location column with the desktop number above the monitor name. Check an external display by name, a window spanning displays (largest intersection wins), full-screen windows, and windows assigned to multiple desktops. Verify long labels expose their full text in a tooltip and remain readable in Light and Dark appearances.
 

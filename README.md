@@ -6,7 +6,7 @@ I was tired of Cmd-Tab taking me to an app when I wanted a specific window.
 Too many browser windows. Too much cycling. Enough.
 So I built the switcher I wanted—and made it free for everyone.
 
-**A native macOS window switcher with virtual workspaces, fuzzy search and keyboard-first organization.**
+**A native macOS window switcher with virtual workspaces, keyword and fuzzy search, and keyboard-first organization.**
 
 [Download for Mac](https://sagarsrc.github.io/cmdamn/) · [Releases](https://github.com/sagarsrc/cmdamn/releases) · [Report a bug](https://github.com/sagarsrc/cmdamn/issues)
 

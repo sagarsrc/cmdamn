@@ -80,24 +80,36 @@ public struct SwitcherState: Equatable, Sendable {
         let localMatches = Self.rankedMatches(in: allWindows, query: searchQuery)
         let externalMatches = Self.rankedMatches(in: externalWindows, query: searchQuery)
         externalSectionStart = externalMatches.isEmpty ? nil : localMatches.count
-        visibleWindows = localMatches + externalMatches
-        selectedIndex = 0
+        visibleWindows = (localMatches + externalMatches).map(\.window)
+        // Keep the workspace sections intact, but do not let a weak local
+        // fuzzy hit steal selection from a direct keyword match elsewhere.
+        if let outside = externalMatches.first, outside.isKeywordMatch,
+           localMatches.first?.isKeywordMatch != true {
+            selectedIndex = localMatches.count
+        } else {
+            selectedIndex = 0
+        }
     }
 
-    private static func rankedMatches(in windows: [WindowItem], query: String) -> [WindowItem] {
-        windows.enumerated().compactMap { index, window -> (window: WindowItem, score: Int, index: Int)? in
-            let appScore = FuzzyMatcher.score(query: query, candidate: window.applicationName)
-            let titleScore = FuzzyMatcher.score(query: query, candidate: window.title)
-            let combinedScore = FuzzyMatcher.score(query: query, candidate: window.applicationName + " " + window.title).map { $0 - 4 }
-            guard let best = [appScore, titleScore, combinedScore].compactMap({ $0 }).max() else { return nil }
-            return (window, best, index)
+    private struct SearchMatch {
+        let window: WindowItem
+        let score: Int
+        let isKeywordMatch: Bool
+        let index: Int
+    }
+
+    private static func rankedMatches(in windows: [WindowItem], query: String) -> [SearchMatch] {
+        windows.enumerated().compactMap { index, window -> SearchMatch? in
+            let keywordScore = KeywordMatcher.score(query: query, applicationName: window.applicationName, title: window.title)
+            guard let score = keywordScore ?? KeywordMatcher.fuzzyScore(query: query, applicationName: window.applicationName, title: window.title) else { return nil }
+            return SearchMatch(window: window, score: score, isKeywordMatch: keywordScore != nil, index: index)
         }
         .sorted {
+            if $0.isKeywordMatch != $1.isKeywordMatch { return $0.isKeywordMatch }
             if $0.score != $1.score { return $0.score > $1.score }
             if $0.window.lastSeenOrder != $1.window.lastSeenOrder { return $0.window.lastSeenOrder < $1.window.lastSeenOrder }
             return $0.index < $1.index
         }
-        .map(\.window)
     }
 }
 
