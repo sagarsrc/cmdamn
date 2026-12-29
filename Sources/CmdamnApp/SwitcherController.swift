@@ -497,6 +497,7 @@ final class SwitcherController {
 
     private func dismiss(restorePreviousApplication: Bool = true) {
         locationRefresh?.cancel()
+        viewController.cancelHoverSelection()
         workspaceCycle = nil
         shortcutMonitor.endPresentation(ifGeneration: eventGeneration)
         panel.orderOut(nil)

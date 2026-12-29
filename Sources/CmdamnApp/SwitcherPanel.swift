@@ -18,7 +18,8 @@ private final class SwitcherRowView: NSView {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
     }
-    var onHover: (() -> Void)?
+    var onHover: ((SwitcherRowView) -> Void)?
+    var onHoverExit: ((SwitcherRowView) -> Void)?
     var onClick: (() -> Void)?
     private var hoverTrackingArea: NSTrackingArea?
 
@@ -35,8 +36,9 @@ private final class SwitcherRowView: NSView {
         super.updateTrackingAreas()
     }
 
-    override func mouseEntered(with event: NSEvent) { onHover?() }
-    override func mouseMoved(with event: NSEvent) { onHover?() }
+    override func mouseEntered(with event: NSEvent) { onHover?(self) }
+    override func mouseMoved(with event: NSEvent) { onHover?(self) }
+    override func mouseExited(with event: NSEvent) { onHoverExit?(self) }
     override func mouseDown(with event: NSEvent) { onClick?() }
 }
 
@@ -74,6 +76,7 @@ final class SwitcherPanel: NSPanel {
 @MainActor
 final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
     static let maximumVisibleRows = 5
+    private static let hoverSelectionDelay = Duration.milliseconds(150)
 
     struct WorkspaceTab: Equatable { let name: String; let count: Int }
     var workspaceTabs: [WorkspaceTab] = []
@@ -118,7 +121,11 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
     private let position = NSTextField(labelWithString: "")
     private let scopeButton = NSButton(title: "All windows ⇄ Workspace", target: nil, action: nil)
     private var hoverGate = HoverSelectionGate(x: Double(NSEvent.mouseLocation.x), y: Double(NSEvent.mouseLocation.y))
-    var hoverSelectionEnabled = true
+    private var pendingHover: Task<Void, Never>?
+    private weak var hoveredRow: SwitcherRowView?
+    var hoverSelectionEnabled = true {
+        didSet { if !hoverSelectionEnabled { cancelHoverSelection() } }
+    }
     var contextTitle = "All windows"
     var workspaceLabels: [UInt32: String] = [:]
     var locationLabels: [UInt32: WindowLocation.Label] = [:]
@@ -231,6 +238,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
     }
 
     func render(state: SwitcherState) {
+        cancelHoverSelection()
         _ = view
         renderWorkspaceTabs()
         let pointer = NSEvent.mouseLocation
@@ -428,28 +436,27 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
     private func makeRow(item: WindowItem, isSelected: Bool, index: Int, isExternal: Bool) -> NSView {
         let key = RowKey(item: item, external: isExternal, global: contextTitle == "All windows" || contextTitle == "Current app",
                          workspace: workspaceLabels[item.id], location: locationLabels[item.id]?.detail)
-        if let row = rowCache[key] {
-            row.selected = isSelected
-            row.onHover = { [weak self] in self?.selectFromHover(index: index) }
-            row.onClick = { [weak self] in self?.onSelectIndex?(index); self?.onCommit?() }
-            return row
-        }
-        let row = SwitcherRowView()
+        let row = rowCache[key] ?? buildRow(item: item, showsWorkspace: isExternal || key.global)
+        rowCache[key] = row
         row.selected = isSelected
-        row.onHover = { [weak self] in
-            self?.selectFromHover(index: index)
+        row.onHover = { [weak self] row in
+            self?.scheduleHoverSelection(row: row, index: index)
+        }
+        row.onHoverExit = { [weak self] row in
+            if self?.hoveredRow === row { self?.cancelHoverSelection() }
         }
         row.onClick = { [weak self] in
             self?.onSelectIndex?(index)
             self?.onCommit?()
         }
+        return row
+    }
+
+    private func buildRow(item: WindowItem, showsWorkspace: Bool) -> SwitcherRowView {
+        let row = SwitcherRowView()
         row.wantsLayer = true
         row.layer?.cornerRadius = 7
         row.layer?.cornerCurve = .continuous
-        row.layer?.backgroundColor = isSelected
-            ? NativeTheme.selection.cgColor
-            : NSColor.clear.cgColor
-        row.layer?.borderWidth = isSelected ? 1 : 0
         row.layer?.borderColor = NativeTheme.selectionBorder.cgColor
         row.translatesAutoresizingMaskIntoConstraints = false
 
@@ -481,7 +488,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         nameLine.orientation = .horizontal
         nameLine.alignment = .firstBaseline
         nameLine.spacing = 8
-        if isExternal || contextTitle == "All windows" || contextTitle == "Current app" {
+        if showsWorkspace {
             let workspace = NSTextField(labelWithString: workspaceLabels[item.id] ?? "Uncategorized")
             workspace.font = NativeTheme.font(ofSize: 11, weight: .medium)
             workspace.textColor = .secondaryLabelColor
@@ -520,7 +527,6 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
             content.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             labels.widthAnchor.constraint(lessThanOrEqualToConstant: 414),
         ])
-        rowCache[key] = row
         return row
     }
 
@@ -576,11 +582,28 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         return separator
     }
 
-    private func selectFromHover(index: Int) {
-        guard hoverSelectionEnabled else { return }
+    func cancelHoverSelection() {
+        pendingHover?.cancel()
+        pendingHover = nil
+        hoveredRow = nil
+    }
+
+    private func scheduleHoverSelection(row: SwitcherRowView, index: Int) {
+        guard hoverSelectionEnabled, !row.selected, hoveredRow !== row else { return }
         let pointer = NSEvent.mouseLocation
         guard hoverGate.shouldSelect(x: Double(pointer.x), y: Double(pointer.y)) else { return }
-        onSelectIndex?(index)
+        cancelHoverSelection()
+        hoveredRow = row
+        pendingHover = Task { [weak self, weak row] in
+            do { try await Task.sleep(for: Self.hoverSelectionDelay) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.pendingHover = nil
+            self.hoveredRow = nil
+            guard let row, let window = row.window, window.isVisible else { return }
+            let pointer = row.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+            guard row.visibleRect.contains(pointer) else { return }
+            self.onSelectIndex?(index)
+        }
     }
 }
 
