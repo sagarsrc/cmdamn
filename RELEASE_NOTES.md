@@ -1,11 +1,8 @@
 A free, native macOS window switcher for people who want a window, not another lap around their apps.
 
-## New in v0.1.0-preview.8
+## New in v0.1.0-preview.9
 
-- Search now matches multiple keywords across app names and window titles in any order, with partial-word matching and fuzzy abbreviations.
-- Added tolerance for common typing mistakes, including swapped, missing, extra, and wrong letters while typing.
-- Direct keyword matches take priority over fuzzy results. The best direct match in another workspace is selected when the current workspace has only fuzzy matches; local matches retain priority at the same match level.
-- Kept the existing Other workspaces separator and added regression checks for keyword ranking, typo recovery, and cross-workspace selection.
+- fix: slow Command-Tab hover selection
 
 ## New in v0.1.0-preview.7
 
