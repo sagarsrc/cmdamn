@@ -168,6 +168,28 @@ check(!hoverGate.shouldSelect(x: 101, y: 100), "sub-threshold pointer jitter mus
 check(hoverGate.shouldSelect(x: 103, y: 100), "deliberate pointer movement must enable hover selection")
 check(!hoverGate.shouldSelect(x: 103, y: 100), "hover must require new movement after selection rerenders")
 
+var viewport = SwitcherViewport()
+viewport.reveal(selection: 1, count: 12, capacity: 5, externalStart: nil)
+viewport.reveal(selection: 4, count: 12, capacity: 5, externalStart: nil)
+check(viewport.indices == Array(0..<5), "selecting a visible row must not recenter it")
+viewport.reveal(selection: 5, count: 12, capacity: 5, externalStart: nil)
+check(viewport.indices == Array(1..<6), "keyboard selection past the edge advances by one row")
+check(viewport.scroll(by: 1, selection: 3) == 3 && viewport.indices == Array(2..<7),
+      "scrolling advances the list and keeps a visible selection")
+check(viewport.scroll(by: 3, selection: 3) == 5 && viewport.indices == Array(5..<10),
+      "scrolling a selection out of view selects the nearest visible row")
+viewport.reveal(selection: 0, count: 12, capacity: 5, externalStart: nil)
+check(viewport.indices == Array(0..<5), "keyboard wrap reveals the first row")
+
+viewport = SwitcherViewport()
+viewport.reveal(selection: 0, count: 12, capacity: 4, externalStart: 8)
+viewport.reveal(selection: 8, count: 12, capacity: 4, externalStart: 8)
+check(viewport.indices == [0, 1, 2, 8], "hovering a visible cross-workspace result must keep its row in place")
+viewport.reveal(selection: 0, count: 12, capacity: 1, externalStart: 8)
+check(viewport.indices == [0], "a single-row viewport must keep the local selection visible")
+viewport.reveal(selection: 0, count: 0, capacity: 1, externalStart: nil)
+check(viewport.indices.isEmpty && viewport.scroll(by: 1, selection: 0) == nil, "empty results cannot scroll")
+
 let workspaceA = UUID(), workspaceB = UUID()
 var workspaceCycle = WorkspaceCycleState(workspaceIDs: [workspaceA, workspaceB], activeID: workspaceA)
 workspaceCycle.advance(backward: false)

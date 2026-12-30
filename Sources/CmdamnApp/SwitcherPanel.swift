@@ -42,6 +42,14 @@ private final class SwitcherRowView: NSView {
     override func mouseDown(with event: NSEvent) { onClick?() }
 }
 
+private final class SwitcherWindowArea: NSView {
+    var onScroll: ((NSEvent) -> Bool)?
+
+    override func scrollWheel(with event: NSEvent) {
+        if onScroll?(event) != true { super.scrollWheel(with: event) }
+    }
+}
+
 @MainActor
 final class SwitcherPanel: NSPanel {
     var keyHandler: ((NSEvent) -> Bool)?
@@ -77,6 +85,9 @@ final class SwitcherPanel: NSPanel {
 final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
     static let maximumVisibleRows = 5
     private static let hoverSelectionDelay = Duration.milliseconds(150)
+    private static let rowHeight: CGFloat = 46
+    private static let rowSpacing: CGFloat = 2
+    private static let rowStride = rowHeight + rowSpacing
 
     struct WorkspaceTab: Equatable { let name: String; let count: Int }
     var workspaceTabs: [WorkspaceTab] = []
@@ -98,7 +109,10 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
     private var rowCache: [RowKey: SwitcherRowView] = [:]
     private var panelWidth: NSLayoutConstraint?
     private var panelHeight: NSLayoutConstraint?
-    private let windowArea = NSView()
+    private let windowArea = SwitcherWindowArea()
+    private var viewport = SwitcherViewport()
+    private var renderedRows: [Int: SwitcherRowView] = [:]
+    private var wheelRemainder: CGFloat = 0
 
     static func panelSize(in screen: NSRect) -> NSSize {
         NSSize(width: min(520, max(1, screen.width - 32)),
@@ -108,6 +122,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
     var onQueryChanged: ((String) -> Void)?
     var onMove: ((Int) -> Void)?
     var onSelectIndex: ((Int) -> Void)?
+    var onScrollRows: ((Int) -> Void)?
     var onCommit: (() -> Void)?
     var onCancel: (() -> Void)?
     var onToggleScope: (() -> Void)?
@@ -145,7 +160,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
 
         stackView.orientation = .vertical
         stackView.alignment = .leading
-        stackView.spacing = 2
+        stackView.spacing = Self.rowSpacing
         stackView.translatesAutoresizingMaskIntoConstraints = false
 
         emptyLabel.textColor = .secondaryLabelColor
@@ -197,6 +212,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
             tabStack.bottomAnchor.constraint(equalTo: tabDocument.bottomAnchor),
         ])
         windowArea.translatesAutoresizingMaskIntoConstraints = false
+        windowArea.onScroll = { [weak self] event in self?.handleScroll(event) ?? false }
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         windowArea.addSubview(stackView)
         windowArea.addSubview(emptyLabel)
@@ -219,7 +235,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
             panelWidth!,
             panelHeight!,
             windowArea.widthAnchor.constraint(equalTo: effectView.widthAnchor, constant: -24),
-            windowArea.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+            windowArea.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.rowStride),
             stackView.topAnchor.constraint(equalTo: windowArea.topAnchor),
             stackView.leadingAnchor.constraint(equalTo: windowArea.leadingAnchor),
             stackView.bottomAnchor.constraint(lessThanOrEqualTo: windowArea.bottomAnchor),
@@ -237,12 +253,14 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         view = effectView
     }
 
-    func render(state: SwitcherState) {
-        cancelHoverSelection()
+    func render(state: SwitcherState, resetViewport: Bool = false) {
+        if resetViewport {
+            viewport = SwitcherViewport()
+            wheelRemainder = 0
+        }
+        resetHoverTracking()
         _ = view
         renderWorkspaceTabs()
-        let pointer = NSEvent.mouseLocation
-        hoverGate.reset(x: Double(pointer.x), y: Double(pointer.y))
         let standardTitles = ["ALL WINDOWS": "All windows", "WORKSPACES": "Workspaces", "UNCATEGORIZED": "Uncategorized", "CURRENT APP": "Current app", "WORKSPACE": "Workspace"]
         heading.stringValue = standardTitles[contextTitle] ?? contextTitle
         position.stringValue = state.visibleWindows.count > Self.maximumVisibleRows
@@ -261,28 +279,25 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
 
         view.layoutSubtreeIfNeeded()
         let sectionHeight: CGFloat = state.externalSectionStart == nil ? 0 : 26
-        let maximumRows = min(Self.maximumVisibleRows, max(1, Int((windowArea.bounds.height - sectionHeight + 2) / 48)))
+        let fittingRows = Int((windowArea.bounds.height - sectionHeight + Self.rowSpacing) / Self.rowStride)
+        let maximumRows = min(Self.maximumVisibleRows, max(1, fittingRows))
         position.stringValue = state.visibleWindows.count > maximumRows
             ? "\(state.selectedIndex + 1) / \(state.visibleWindows.count)" : ""
         position.isHidden = position.stringValue.isEmpty
-        let startIndex = min(max(0, state.selectedIndex - maximumRows / 2), max(0, state.visibleWindows.count - maximumRows))
-        let endIndex = min(state.visibleWindows.count, startIndex + maximumRows)
-        var visibleIndices = Array(startIndex..<endIndex)
-        // Keep one cross-workspace result discoverable while browsing local matches.
-        if let external = state.externalSectionStart, external > 0, state.selectedIndex < external {
-            let localCount = min(external, maximumRows - 1)
-            let localStart = min(max(0, state.selectedIndex - localCount / 2), max(0, external - localCount))
-            let externalEnd = min(state.visibleWindows.count, external + maximumRows - localCount)
-            visibleIndices = Array(localStart..<(localStart + localCount)) + Array(external..<externalEnd)
-        }
+        viewport.reveal(selection: state.selectedIndex, count: state.visibleWindows.count,
+                        capacity: maximumRows, externalStart: state.externalSectionStart)
+        renderedRows.removeAll(keepingCapacity: true)
         var addedExternalHeading = false
-        for index in visibleIndices {
+        for index in viewport.indices {
             let external = state.externalSectionStart.map { index >= $0 } ?? false
             if external && !addedExternalHeading {
                 stackView.addArrangedSubview(makeExternalHeading())
                 addedExternalHeading = true
             }
-            stackView.addArrangedSubview(makeRow(item: state.visibleWindows[index], isSelected: index == state.selectedIndex, index: index, isExternal: external))
+            let row = makeRow(item: state.visibleWindows[index], isSelected: index == state.selectedIndex,
+                              index: index, isExternal: external)
+            renderedRows[index] = row
+            stackView.addArrangedSubview(row)
         }
         emptyLabel.stringValue = state.query.isEmpty && !workspaceTabs.isEmpty ? "No open windows in this workspace" : "No matching windows"
         emptyLabel.isHidden = !state.visibleWindows.isEmpty
@@ -290,6 +305,42 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         if tabStack.arrangedSubviews.indices.contains(selectedWorkspaceIndex) {
             tabStack.scrollToVisible(tabStack.arrangedSubviews[selectedWorkspaceIndex].frame)
         }
+    }
+
+    func renderSelection(state: SwitcherState, previousIndex: Int) {
+        guard let row = renderedRows[state.selectedIndex], let previous = renderedRows[previousIndex] else {
+            render(state: state)
+            return
+        }
+        resetHoverTracking()
+        previous.selected = false
+        row.selected = true
+        if !position.isHidden {
+            position.stringValue = "\(state.selectedIndex + 1) / \(state.visibleWindows.count)"
+        }
+    }
+
+    func scrollSelection(by rows: Int, selectedIndex: Int) -> Int? {
+        viewport.scroll(by: rows, selection: selectedIndex)
+    }
+
+    private func handleScroll(_ event: NSEvent) -> Bool {
+        let vertical = event.scrollingDeltaY
+        if event.phase == .began || event.phase == .cancelled { wheelRemainder = 0 }
+        guard abs(vertical) > abs(event.scrollingDeltaX) else { return false }
+        resetHoverTracking()
+        if event.hasPreciseScrollingDeltas {
+            if wheelRemainder * vertical > 0 { wheelRemainder = 0 }
+            wheelRemainder -= vertical
+            let rows = Int(wheelRemainder / Self.rowStride)
+            if rows != 0 {
+                wheelRemainder -= CGFloat(rows) * Self.rowStride
+                onScrollRows?(rows)
+            }
+        } else {
+            onScrollRows?(vertical < 0 ? 1 : -1)
+        }
+        return true
     }
 
     func setPanelSize(_ size: NSSize) {
@@ -433,7 +484,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         return true
     }
 
-    private func makeRow(item: WindowItem, isSelected: Bool, index: Int, isExternal: Bool) -> NSView {
+    private func makeRow(item: WindowItem, isSelected: Bool, index: Int, isExternal: Bool) -> SwitcherRowView {
         let key = RowKey(item: item, external: isExternal, global: contextTitle == "All windows" || contextTitle == "Current app",
                          workspace: workspaceLabels[item.id], location: locationLabels[item.id]?.detail)
         let row = rowCache[key] ?? buildRow(item: item, showsWorkspace: isExternal || key.global)
@@ -518,7 +569,7 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         row.addSubview(content)
 
         NSLayoutConstraint.activate([
-            row.heightAnchor.constraint(equalToConstant: 46),
+            row.heightAnchor.constraint(equalToConstant: Self.rowHeight),
             row.widthAnchor.constraint(equalToConstant: (panelWidth?.constant ?? 520) - 24),
             icon.widthAnchor.constraint(equalToConstant: 28),
             icon.heightAnchor.constraint(equalToConstant: 28),
@@ -586,6 +637,12 @@ final class SwitcherViewController: NSViewController, NSSearchFieldDelegate {
         pendingHover?.cancel()
         pendingHover = nil
         hoveredRow = nil
+    }
+
+    private func resetHoverTracking() {
+        cancelHoverSelection()
+        let pointer = NSEvent.mouseLocation
+        hoverGate.reset(x: Double(pointer.x), y: Double(pointer.y))
     }
 
     private func scheduleHoverSelection(row: SwitcherRowView, index: Int) {
@@ -708,6 +765,30 @@ extension SwitcherViewController {
                 precondition(controller.stackView.frame.height <= controller.windowArea.bounds.height + 1)
             }
         }
+        let manyWindows = (0..<14).map { index in
+            WindowItem(id: UInt32(index + 10), processIdentifier: -1, applicationName: "Code",
+                       title: "Window \(index)", lastSeenOrder: index)
+        }
+        state.present(windows: manyWindows, mode: .cycling)
+        controller.render(state: state, resetViewport: true)
+        let lastVisibleIndex = controller.viewport.indices.last!
+        let lastVisibleRow = controller.renderedRows[lastVisibleIndex]!
+        let initialFrame = lastVisibleRow.convert(lastVisibleRow.bounds, to: controller.view)
+        state.select(index: lastVisibleIndex)
+        controller.renderSelection(state: state, previousIndex: 1)
+        precondition(lastVisibleRow.selected && controller.renderedRows[lastVisibleIndex] === lastVisibleRow
+                     && lastVisibleRow.convert(lastVisibleRow.bounds, to: controller.view) == initialFrame,
+                     "Selecting a visible row must leave it beneath the pointer")
+        state.moveSelection(by: 1)
+        controller.renderSelection(state: state, previousIndex: lastVisibleIndex)
+        precondition(controller.viewport.indices.first == 1 && controller.viewport.indices.last == state.selectedIndex,
+                     "The viewport moves only far enough to reveal the next row")
+        var scrolledRows = 0
+        controller.onScrollRows = { scrolledRows = $0 }
+        let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0)!
+        controller.windowArea.scrollWheel(with: NSEvent(cgEvent: wheel)!)
+        precondition(scrolledRows == 1, "A downward wheel step advances the window list by one row")
+
         controller.workspaceTabs = (0..<30).map { .init(name: "Workspace \($0 + 1)", count: 0) }
         controller.selectedWorkspaceIndex = 29
         controller.render(state: state)

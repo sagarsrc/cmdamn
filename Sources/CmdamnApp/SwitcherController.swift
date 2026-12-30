@@ -86,6 +86,7 @@ final class SwitcherController {
         viewController.onQueryChanged = { [weak self] query in self?.updateQuery(query) }
         viewController.onMove = { [weak self] offset in self?.moveSelection(by: offset) }
         viewController.onSelectIndex = { [weak self] index in self?.selectSelection(index: index) }
+        viewController.onScrollRows = { [weak self] rows in self?.scrollWindows(by: rows) }
         viewController.onCommit = { [weak self] in self?.commitSelection() }
         viewController.onCancel = { [weak self] in self?.dismiss() }
         viewController.onWorkspaceOffset = { [weak self] offset in self?.cycleWorkspace(backward: offset < 0) }
@@ -269,7 +270,7 @@ final class SwitcherController {
         if !query.isEmpty { state.updateQuery(query) }
         viewController.contextTitle = pendingWorkspaceName
         updateWorkspaceLabels()
-        viewController.render(state: state)
+        viewController.render(state: state, resetViewport: true)
     }
 
     private func moveFocusedWindow(toWorkspaceNumber number: Int) {
@@ -361,7 +362,7 @@ final class SwitcherController {
         state.present(windows: windows, mode: mode, cycleDirection: cycleDirection, externalWindows: outsideSearchCandidates())
         updateWorkspaceLabels()
         resizePanel()
-        viewController.render(state: state)
+        viewController.render(state: state, resetViewport: true)
         centerPanel()
 
         if mode == .searching {
@@ -389,16 +390,24 @@ final class SwitcherController {
 
     private func updateQuery(_ query: String) {
         state.updateQuery(query)
-        viewController.render(state: state)
+        viewController.render(state: state, resetViewport: true)
     }
 
     private func moveSelection(by offset: Int) {
+        let previousIndex = state.selectedIndex
         state.moveSelection(by: offset)
-        viewController.render(state: state)
+        viewController.renderSelection(state: state, previousIndex: previousIndex)
     }
 
     private func selectSelection(index: Int) {
-        guard state.selectedIndex != index else { return }
+        let previousIndex = state.selectedIndex
+        guard previousIndex != index else { return }
+        state.select(index: index)
+        viewController.renderSelection(state: state, previousIndex: previousIndex)
+    }
+
+    private func scrollWindows(by rows: Int) {
+        guard let index = viewController.scrollSelection(by: rows, selectedIndex: state.selectedIndex) else { return }
         state.select(index: index)
         viewController.render(state: state)
     }
@@ -452,7 +461,7 @@ final class SwitcherController {
         state.updateQuery(query)
         let name = pendingWorkspaceName
         viewController.contextTitle = searchAll ? "All windows" : name
-        viewController.render(state: state)
+        viewController.render(state: state, resetViewport: true)
     }
 
     private func resizePanel() {
