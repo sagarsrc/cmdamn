@@ -1,8 +1,8 @@
 A free, native macOS window switcher for people who want a window, not another lap around their apps.
 
-## New in v0.1.0-preview.9
+## New in v0.1.0-preview.10
 
-- fix: slow Command-Tab hover selection
+- fix: keep Command-Tab rows steady and support wheel scrolling
 
 ## New in v0.1.0-preview.7
 
